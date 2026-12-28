@@ -178,7 +178,16 @@ export interface paths {
          *
          *     Key relationships (standard margin): `equity = balance + futures session PnL + options_value`, `margin_balance = equity - options_value`, `available_funds = max(0, margin_balance - initial_margin)`. Under portfolio margin, `margin_balance` equals `equity`. Session PnL fields reset at daily settlement; `total_pl` does not.
          *
-         *     To retrieve the summary for a specific subaccount, use the `subaccount_id` parameter. When the `extended` parameter is set to `true`, additional account details such as account ID, username, email, and account type are included.
+         *     To retrieve the summary for a specific subaccount, use the `subaccount_id` parameter. When the `extended` parameter is set to `true`, additional account details such as account ID, username, email, and account type are included. The account's fee tier is returned in `fee_group` (with its rates in `fees`) only when `extended` is `true` and the account is on a non-default tier; when both are absent, standard fees apply.
+         *
+         *     **Account selection (`subaccount_id`):**
+         *     - If omitted (or equal to the caller's own id) the summary is for the authenticated account.
+         *     - Another account can be requested only with a main account token (scope `mainaccount`), and it must belong to the same main account. Otherwise the call returns `-32602` (`Invalid params`, `Not allowed`).
+         *     - A removed subaccount returns `13020` (`not_found`); a vault subaccount returns `14049` (`vault_subaccount_not_allowed`).
+         *
+         *     **Currency:** `currency` is required and must be a currency held by the target account's wallet type; otherwise the call returns `-32602` (`Invalid params`, "not supported for wallet type" or an invalid currency).
+         *
+         *     **Examples:** responses are illustrative, not live account data. The extended default example abbreviates account metadata and fee configuration; it is not an exhaustive list of returned fields.
          *
          *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
          *
@@ -195,9 +204,9 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["wallet_currency"];
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount to summarize. Defaults to the authenticated account; another account requires a main account token (`mainaccount` scope) and must belong to the same main account */
                     subaccount_id?: number;
-                    /** @description Include additional fields */
+                    /** @description Include additional account-level fields (`id`, `username`, `system_name`, `email`, `type`, `security_keys_enabled`, ...) and, for accounts on a non-default fee tier, `fee_group` and `fees`. `false` by default */
                     extended?: boolean;
                 };
                 header?: never;
@@ -238,9 +247,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves a per-currency list of account summaries for the authenticated user. Each summary includes balance, equity, available funds, and margin information for each currency.
+         * @description Retrieves account summaries for the authenticated user in a single call. The result is an object: account-level fields (such as `id`, `username`, `email`, `type`, present when `extended` is `true`) are on the object itself, and the `summaries` array holds one summary per currency with balance, equity, available funds, and margin information.
          *
-         *     To retrieve summaries for a specific subaccount, use the `subaccount_id` parameter. When the `extended` parameter is set to `true`, additional account details such as account ID, username, email, and account type are included. Prefer this method over looping `private/get_account_summary` per currency.
+         *     To retrieve summaries for a specific subaccount, use the `subaccount_id` parameter (a main account token is required to select another account, which must belong to the same main account; otherwise `-32602`, `Not allowed`). Use `currencies` to limit the result to selected currencies. The account's fee tier is returned in `fee_group` (with its rates in `fees`) only when `extended` is `true` and the account is on a non-default tier; when both are absent, standard fees apply. Prefer this method over looping `private/get_account_summary` per currency.
+         *
+         *     **Examples:** responses are illustrative, not live account data. The extended default example abbreviates account metadata and fee configuration; it is not an exhaustive list of returned fields.
          *
          *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
          *
@@ -251,10 +262,12 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount to summarize. Defaults to the authenticated account; another account requires a main account token (`mainaccount` scope) and must belong to the same main account */
                     subaccount_id?: number;
-                    /** @description Include additional fields */
+                    /** @description Include additional account-level fields (`id`, `username`, `system_name`, `email`, `type`, `security_keys_enabled`, ...) and, for accounts on a non-default fee tier, `fee_group` and `fees`. `false` by default */
                     extended?: boolean;
+                    /** @description Optional list of currencies to return summaries for, e.g. `["BTC", "ETH"]`. By default the summaries of all currencies held by the account's wallet type are returned. A currency that is invalid or not available for the account results in `-32602` (`Invalid params`) */
+                    currencies?: string[];
                 };
                 header?: never;
                 path?: never;
@@ -905,7 +918,7 @@ export interface paths {
         /**
          * @description Creates a new API key with the specified scope and permissions. API keys are used for programmatic access to the Deribit API and can be restricted to specific operations and IP addresses.
          *
-         *     The response includes both the API key ID and the secret key. Store the secret securely as it will not be displayed again. You can view the API key details (without the secret) using the `list_api_keys` method.
+         *     The response includes the API key ID and `client_secret`. For symmetric keys, store the secret securely. For asymmetric keys, `client_secret` contains a public-key fingerprint rather than a secret. See `private/list_api_keys` for the rules that determine when `client_secret` is included in a list response.
          *
          *     **Note:** The new API key cannot be granted higher scopes than the API key used for authentication. Attempting to assign a scope that exceeds the authenticating key's permissions will result in an error.
          *
@@ -1091,11 +1104,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves a list of all API keys associated with the authenticated account. The response includes key details such as ID, name, scope, creation date, last usage, and status (enabled/disabled), but does not include the secret keys for security reasons.
+         * @description Lists the API keys associated with the authenticated account, including their IDs, names, scopes, creation timestamps, and status.
          *
-         *     Use this method to review and manage your API keys, check their permissions, and monitor their usage.
+         *     **Secret visibility:** Access tokens with `account:read` do not receive `client_secret`. If you authenticate with an API key and your access token has `account:read_write`, the response includes `client_secret` only for listed keys whose `max_scope` does not exceed your allowed scope. For asymmetric keys, this field contains a public-key fingerprint, not the private key.
          *
-         *     **[TFA required](https://docs.deribit.com/articles/security-keys)**
+         *     **Two-factor authentication (TFA):** For password-token calls with `account:read_write`, this method returns secrets after any required [account security-key check](https://docs.deribit.com/articles/security-keys). The check applies when account TFA is configured. This method does not prompt for TFA when you authenticate with an API key.
          *
          *     **📖 Related Article:** [Creating new API key on Deribit](https://docs.deribit.com/articles/creating-api-key)
          *
@@ -1146,7 +1159,7 @@ export interface paths {
         /**
          * @description Generates a new secret key for an existing API key while keeping the same key ID and other properties. This is useful if the secret has been compromised or needs to be rotated for security purposes.
          *
-         *     The old secret becomes invalid immediately, and the new secret is returned in the response. Store the new secret securely as it will not be displayed again. All applications using the old secret will need to be updated with the new secret.
+         *     The old secret becomes invalid immediately, and the response includes the new secret. Store it securely and update any applications that used the old secret. See `private/list_api_keys` for the rules that determine when the secret is included in a list response.
          *
          *     **📖 Related Article:** [Creating new API key on Deribit](https://docs.deribit.com/articles/creating-api-key)
          *
@@ -1526,7 +1539,16 @@ export interface paths {
         /**
          * @description Creates a new subaccount under the authenticated main account. Subaccounts allow you to organize trading activities and manage risk separately from the main account.
          *
-         *     This method takes no parameters. The new subaccount will be created with default settings and can be configured using other subaccount management methods.
+         *     This method takes no parameters. The new subaccount inherits the main account's email address and is created with direct login disabled (`login_enabled: false`). It is accessible through the main account; the response contains an empty `portfolio` entry for every currency.
+         *
+         *     **Access & Restrictions:**
+         *     - Requires scope `account:read_write` and `mainaccount`, i.e. a main account token. Tokens without `mainaccount` (for example subaccount tokens) are rejected with `13021` (`forbidden`).
+         *     - Not available for accounts without subaccount management and for some partner account types (`13009`, `unauthorized`), nor for locked accounts (`11098`).
+         *
+         *     **Limits & Errors:**
+         *     - A main account can have up to 20 regular subaccounts by default (the limit can be configured per account by Deribit). Exceeding it returns `12001` (`too_many_subaccounts`).
+         *
+         *     **Example:** values are illustrative. Only BTC and ETH portfolio entries are shown; the actual currency set depends on the service configuration. The example assumes the main account has no disabled trading products or subaccount consent requirements.
          *
          *     **📖 Related Article:** [Managing Subaccounts](https://docs.deribit.com/articles/managing-subaccounts-api)
          *
@@ -1575,9 +1597,22 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Updates the display name (username) for a subaccount. The new name is used for identification purposes and does not affect the subaccount's functionality or access.
+         * @description Changes the display name (alias) of a subaccount, or of the authenticated main account itself (pass the main account's own id as `sid`). The alias is returned as `username` in account responses; the system-generated name (`system_name`), login credentials and account functionality are not affected.
          *
-         *     Only the main account owner can change subaccount names.
+         *     **Access & Restrictions:**
+         *     - Requires scope `account:read_write` and `mainaccount`, i.e. a main account token.
+         *     - `sid` must be the main account itself or one of its own subaccounts. Any other account is rejected with `13009` (`unauthorized`); a removed subaccount returns `13009` with `data.reason` = `already_removed`.
+         *     - Vault subaccounts are rejected with `14049` (`vault_subaccount_not_allowed`).
+         *     - Also rejected for accounts without subaccount management (`13009`), retail brokers (`14021`) and locked accounts (`11098`).
+         *
+         *     **Name rules** (applied after trimming leading and trailing whitespace):
+         *     - 5 to 80 characters.
+         *     - Only Latin-1 (ISO 8859-1) characters; control characters and the soft hyphen are rejected.
+         *     - Must be unique among the main account and its active subaccounts. This includes the target's current name, so re-submitting it fails with `already_taken`.
+         *     - Must not match the reserved auto-generated pattern `<main_username>_<number>` (or `<main_username>_vault_<number>`).
+         *     - Setting the name to the account's own `system_name` clears a previously set alias.
+         *
+         *     **Errors:** an invalid name returns `12002` (`wrong_subaccount_name`) with `data` = `already_taken`, `wrong_format` (invalid characters or reserved pattern), or `{"msg": "too_short" | "too_long", "size": <limit>}`. `12002` may also be returned without `data`.
          *
          *     **📖 Related Article:** [Managing Subaccounts](https://docs.deribit.com/articles/managing-subaccounts-api)
          *
@@ -1588,9 +1623,9 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount to rename, or the id of the authenticated main account to rename the main account itself */
                     sid: number;
-                    /** @description The new user name */
+                    /** @description The new display name, 5-80 characters after trimming whitespace, unique within the main account and its subaccounts. See name rules above */
                     name: string;
                 };
                 header?: never;
@@ -1683,9 +1718,23 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Assigns an email address to a subaccount. This email can be used for direct login to the subaccount and for receiving notifications.
+         * @description Assigns an email address to a subaccount. This email is used for direct login to the subaccount and for receiving notifications.
          *
-         *     The email address owner will receive a confirmation email with a link to verify the email address. The email must be confirmed before it can be used for login.
+         *     **Behavior:**
+         *     - Normally the address is not applied immediately: a verification email with a confirmation link is sent to it, and it can be used for login only after it is confirmed.
+         *     - Two changes are applied immediately, without a verification email: setting the main account's own email (the subaccount returns to the main email and its direct login is disabled), and setting the subaccount's current confirmed email while another change is pending (the pending change is cancelled).
+         *     - Every successful change terminates all active sessions of the subaccount.
+         *     - An address that is already registered to another account does not produce an error: the call returns `ok` without revealing whether the address exists, and the address is not assigned.
+         *     - An address already used by another subaccount of the same main account returns `-32602` (`Invalid params`) with `data.subaccount_id` of that subaccount.
+         *
+         *     **Access & Restrictions:**
+         *     - Must be called by the main account that owns the subaccount (`sid`). Any other account is rejected with `13009` (`unauthorized`); a removed subaccount returns `13009` with `data.reason` = `already_removed`. Vault subaccounts are rejected with `14049`.
+         *     - Also rejected for accounts without subaccount management (`13009`), retail brokers (`14021`) and locked accounts (`11098`).
+         *
+         *     **Validation & Limits:**
+         *     - Maximum email length is 64 characters; a longer address returns `-32602` with `max_length`.
+         *     - `11043` (`bad_argument`) with `data` = `email_wrong_format`, `email_blocked`, `empty_email_address`, `invalid_email_domain` or `same_email` (the address equals the current email and no change is pending).
+         *     - Changes are rate limited per subaccount: `10028` (`too_many_requests`) with the time to wait in `data.wait` (seconds).
          *
          *     **[TFA required](https://docs.deribit.com/articles/security-keys)**
          *
@@ -1698,9 +1747,9 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount (must belong to the authenticated main account) */
                     sid: number;
-                    /** @description The email address for the subaccount */
+                    /** @description The new email address for the subaccount, up to 64 characters */
                     email: string;
                 };
                 header?: never;
@@ -1743,7 +1792,20 @@ export interface paths {
         /**
          * @description Enables or disables direct login access for a subaccount. When login is disabled, the subaccount cannot be accessed directly using email and password authentication, but can still be accessed through the main account.
          *
-         *     If login is disabled while an active session exists for the subaccount, that session will be immediately terminated.
+         *     If login is disabled while an active session exists for the subaccount, that session will be immediately terminated (all sessions of the subaccount are dropped). Requesting the state the subaccount already has is accepted and returns `ok`.
+         *
+         *     **Access & Restrictions:**
+         *     - Must be called by the main account that owns the subaccount (`sid`). Any other account is rejected with `13009` (`unauthorized`); a removed subaccount returns `13009` with `data.reason` = `already_removed`.
+         *     - Vault subaccounts are rejected with `14049` (`vault_subaccount_not_allowed`).
+         *     - Also rejected for accounts without subaccount management (`13009`), retail brokers (`14021`) and locked accounts (`11098`).
+         *     - `state` must be `enable` or `disable`; any other value returns `11043` (`bad_argument`) with `data` = `state`.
+         *
+         *     **Enabling login** additionally requires:
+         *     - no email change pending for the subaccount;
+         *     - an email address different from the main account's email;
+         *     - a password configured for the subaccount.
+         *
+         *     **Known limitation:** if one of these conditions is not met, the call currently returns `ok` but login stays disabled. Check `login_enabled` in `private/get_subaccounts` to confirm the change.
          *
          *     **[TFA required](https://docs.deribit.com/articles/security-keys)**
          *
@@ -1756,9 +1818,9 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount (must belong to the authenticated main account) */
                     sid: number;
-                    /** @description enable or disable login. */
+                    /** @description `enable` or `disable` direct login. Disabling terminates the subaccount's active sessions */
                     state: "enable" | "disable";
                 };
                 header?: never;
@@ -1799,9 +1861,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Enables or disables email and other notifications for a subaccount. When notifications are disabled, the subaccount will not receive email alerts, trade confirmations, or other notification messages.
+         * @description Saves a subaccount's preference for forwarding copies of its notification emails to the main account's email address. It does not stop the subaccount from receiving its own emails.
          *
-         *     This setting only affects notifications sent to the subaccount's email address. Notifications sent to the main account are not affected.
+         *     When forwarding is active, forwarded copies exclude the registration welcome email and mask activation and password-change links. Their title is `Notification for subaccount: <name> - <original title>`.
+         *
+         *     **Known limitation:** changing this setting currently has no effect on forwarding, and `receive_notifications` (returned by `private/get_subaccounts`, `private/create_subaccount`, and by `private/get_account_summary` / `private/get_account_summaries` with `extended` = `true`) does not reflect it. A successful response only confirms that the request was accepted.
+         *
+         *     **Access & Restrictions:**
+         *     - Must be called by the main account that owns the subaccount (`sid`). The target must be an owned subaccount, not the main account itself. An invalid target is rejected with `13009` (`unauthorized`); a removed subaccount returns `13009` with `data.reason` = `already_removed`. Vault subaccounts are rejected with `14049`.
+         *     - Also rejected for accounts without subaccount management (`13009`) and locked accounts (`11098`).
+         *     - Send `state` as a JSON boolean. Do not rely on rejection of other types: the current implementation may coerce them to a boolean.
          *
          *     **[TFA required](https://docs.deribit.com/articles/security-keys)**
          *
@@ -1814,9 +1883,9 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount (must belong to the authenticated main account) */
                     sid: number;
-                    /** @description enable (`true`) or disable (`false`) notifications */
+                    /** @description Forwarding preference: `true` to request copies at the main account email, `false` to request no copies. Currently has no effect; see the known limitation above */
                     state: boolean;
                 };
                 header?: never;
@@ -1857,11 +1926,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves information about all subaccounts associated with the main account. Returns details such as subaccount IDs, names, and status.
+         * @description Retrieves the main account and its subaccounts, with identifiers, names, email, login and security status. The list always includes the main account itself (`type: main`); removed subaccounts are not listed.
          *
-         *     When called from a subaccount, the response includes limited details for the main account and full details for the subaccount initiating the request.
+         *     **Visibility:**
+         *     - Main account access is available when the authenticated account is the main account, or its token grants access to that main account (`mainaccount` scope or impersonated access). The response lists the main account and its eligible subaccounts.
+         *     - Without main account access, a subaccount caller receives only the main account, with limited details (login, password and security-key related fields and `disabled_trading_products` are omitted), and the calling subaccount with full details.
+         *     - Vault subaccounts are excluded from ordinary public listings. Isolated-margin subaccounts are not listed.
+         *     - Not available for retail brokers (`14021`).
          *
-         *     Set the `with_portfolio` parameter to `true` to include portfolio information (balances, positions, etc.) in the response. By default, only subaccount metadata is returned.
+         *     **Portfolio:** set `with_portfolio` to `true` to include per-currency balance and margin summaries (equity, balance, available funds, margin; no positions or orders). With main account access, each returned account has a `portfolio` object. Without it, only the calling subaccount has `portfolio`; the main account entry omits it. The flag also adds `referrals_count` and, while an email change is awaiting confirmation, `not_confirmed_email`. By default only account metadata is returned.
+         *
+         *     **Examples:** response values are illustrative, not live account data. The examples show all trading products enabled, with no subaccount consent requirements.
          *
          *     **📖 Related Article:** [Managing Subaccounts](https://docs.deribit.com/articles/managing-subaccounts-api)
          *
@@ -1872,7 +1947,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Portfolio flag: `true` for portfolio information, `false` for subaccount information only. `false` by default */
+                    /** @description Portfolio flag: `true` to include per-currency balance and margin summaries (no positions), `false` for account metadata only */
                     with_portfolio?: boolean;
                 };
                 header?: never;
@@ -1914,9 +1989,19 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves position details for all subaccounts for a specific currency. Returns positions aggregated across all subaccounts, including size, average entry price, mark price, and P&L information.
+         * @description Retrieves the positions in a given currency for the accounts visible to the caller. The result has one entry per account (`uid`) with that account's own positions (size, average entry price, mark price, margin and P&L); positions are not aggregated across accounts.
          *
-         *     Optionally include open orders for each subaccount by setting the `with_open_orders` parameter to `true`.
+         *     **Visibility:**
+         *     - Main account access is available when the authenticated account is the main account, or its token grants access to that main account (`mainaccount` scope or impersonated access). The result covers the main account and its eligible subaccounts.
+         *     - Without main account access, only the calling subaccount is returned.
+         *     - Vault subaccounts are excluded from ordinary public listings. Isolated-margin subaccounts are not listed.
+         *     - Not available for retail brokers (`14021`).
+         *
+         *     **Open orders:** set `with_open_orders` to `true` to add an `open_orders` list to each entry. It is omitted by default.
+         *
+         *     **Notes:**
+         *     - `currency` must be available for the account's wallet type, otherwise `-32602` (`Invalid params`, "not supported for wallet type").
+         *     - Results are cached for 1 second. When the data cannot be collected in time the call fails with `13028` (`temporarily_unavailable`); retry the request.
          *
          *     **📖 Related Article:** [Managing Subaccounts](https://docs.deribit.com/articles/managing-subaccounts-api)
          *
@@ -1932,7 +2017,7 @@ export interface paths {
                      *
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
-                    currency: components["schemas"]["currency"];
+                    currency: components["schemas"]["wallet_currency"];
                     /** @description Optional parameter to ask for open orders list, default: `false` */
                     with_open_orders?: boolean;
                 };
@@ -1975,9 +2060,29 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Permanently removes a subaccount. The subaccount must be empty (no positions, no open orders, and zero balance) before it can be removed.
+         * @description Removes a subaccount from the main account. The subaccount must be empty before it can be removed.
          *
-         *     This operation cannot be undone. All subaccount data will be permanently deleted.
+         *     Removal cannot be undone through the API. The subaccount can no longer be used or logged in to, it disappears from `private/get_subaccounts`, all of its active sessions are terminated, and its deposit addresses are moved to the main account.
+         *
+         *     **Access & Restrictions:**
+         *     - Must be called by the main account that owns the subaccount. Any other account is rejected with `13009` (`unauthorized`); an already removed subaccount returns `13009` with `data.reason` = `already_removed`.
+         *     - Also rejected for accounts without subaccount management (`13009`), retail brokers (`14021`) and locked accounts (`11098`).
+         *     - Vault subaccounts are rejected during access validation with `14049` (`vault_subaccount_not_allowed`).
+         *     - Only one subaccount can be removed per main account every 5 minutes. A repeated call earlier returns `12006` (`remove_subaccount_over_limit`) with the remaining time in `data.wait` (seconds).
+         *
+         *     **Removal is refused with `12007` (`subaccount_not_removable`)**; `data.reason` is one of:
+         *     - `"has not zero equity"`: open positions, a position closed since the last daily settlement (08:00 UTC) whose realized profit/loss is not settled yet (the subaccount becomes removable after that settlement), non-zero initial or maintenance margin, or absolute equity or balance at or above the currency's minimum balance (only dust whose absolute value is below the threshold is allowed);
+         *     - `"has opened trigger orders"`: untriggered trigger orders;
+         *     - `"has pending deposits"`;
+         *     - `"is owner of app"`: the subaccount owns an API application;
+         *     - `"has active block rfq"` or `"is part of block rfq allocation"`;
+         *     - `"is linked to a voice broker"`;
+         *     - `"is an LSP participant"`;
+         *     - `"has a locked portfolio, reason: <reasons>"`, where `<reasons>` is a comma-separated list such as `liquidation running`, `negative equity`, `locked by admin`, `locked on user request` or `legacy lock`.
+         *
+         *     Other reason strings may be returned in rare cases.
+         *
+         *     If the subaccount's portfolio could not be cleaned up or verified, or the change could not be saved, the call fails with `13008` (`request_failed`).
          *
          *     **[TFA required](https://docs.deribit.com/articles/security-keys)**
          *
@@ -1990,7 +2095,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description The user id for the subaccount */
+                    /** @description The user id of the subaccount to remove (must belong to the authenticated main account) */
                     subaccount_id: number;
                 };
                 header?: never;
@@ -3615,6 +3720,175 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/private/get_block_rfq_account_quote_limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Returns Block RFQ maker quote limits configured for the account (or for a subaccount when `subaccount_id` is provided). Returns an empty array when no matching limits are configured.
+         *
+         *     **Requirements**
+         *     - Uses the `account:read` scope (not `block_rfq:read`).
+         *     - Passing `subaccount_id` requires the `mainaccount` scope and a non-removed, non-vault subaccount belonging to the same main account.
+         *
+         *     **Constraints**
+         *     - Omit `currency_pair`, `kind`, or `subaccount_id` to leave them unset; passing `null` is rejected.
+         *     - `kind` cannot be specified without `currency_pair`.
+         *     - Request filtering uses `kind`; response items return the field as `instrument_kind`.
+         *
+         *     **Errors**
+         *     - `invalid_params` — `kind` is set without `currency_pair`, a parameter is unsupported or `null`, or `subaccount_id` is not allowed.
+         *
+         *     To create, update, or remove limits, use [private/set_block_rfq_account_quote_limits](https://docs.deribit.com/api-reference/block-rfq/private-set_block_rfq_account_quote_limits).
+         *
+         *     **📖 Related Article:** [Deribit Block RFQ API walkthrough](https://docs.deribit.com/articles/block-rfq-api-walkthrough)
+         *
+         *     **Scope:** `account:read` (plus `mainaccount` when `subaccount_id` is provided)
+         *
+         *     [Try in API console](https://test.deribit.com/api_console?method=%2Fprivate%2Fget_block_rfq_account_quote_limits)
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Id of a subaccount */
+                    subaccount_id?: number;
+                    /**
+                     * @description Currency pair to filter by (for example, `btc_usd`). Case-insensitive; omit to return limits for all currency pairs. Do not pass `null`.
+                     *
+                     *     Required when `kind` is provided.
+                     */
+                    currency_pair?: components["schemas"]["index_name"];
+                    /**
+                     * @description Instrument kind to filter by. Requires `currency_pair`. Omit to return limits for all kinds configured for that pair. Do not pass `null`.
+                     *
+                     *     Block RFQ leg validation checks individual leg kinds (`future`, `option`, `spot`).
+                     */
+                    kind?: components["schemas"]["kind"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description JSON-RPC request body */
+            requestBody?: {
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            responses: {
+                /** @description Success response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrivateGetBlockRfqAccountQuoteLimitsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/private/set_block_rfq_account_quote_limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Sets, replaces, or removes Block RFQ maker quote limits for a `(currency_pair, kind)` entry on the account (or on a subaccount when `subaccount_id` is provided).
+         *
+         *     This call replaces the full entry rather than merging with existing values. To remove an entry, set `allowed` to `true` and omit both `max_amount` and `max_spread`; the response is then an empty array (`[]`). Otherwise, the response is a single-element array containing the stored entry.
+         *
+         *     **Requirements**
+         *     - Uses the `account:read_write` scope (not `block_rfq:read_write`).
+         *     - Passing `subaccount_id` requires the `mainaccount` scope and a non-removed, non-vault subaccount belonging to the same main account.
+         *
+         *     **Constraints**
+         *     - Omit `max_amount` or `max_spread` to clear that limit; passing `null` is rejected.
+         *     - Request configuration uses `kind`; response items return the field as `instrument_kind`.
+         *     - For makers, limits are checked on `private/add_block_rfq_quote` (`allowed`, `max_amount` including aggregated open quote amount in the same direction, and `max_spread`), on `private/edit_block_rfq_quote` (`allowed`, `max_amount` including aggregated open quote amount in the same direction, and `max_spread` when legs change), and at trade execution (`allowed` and `max_spread`).
+         *
+         *     **Errors**
+         *     - `invalid_params` — missing required parameter, unsupported `currency_pair` or `kind`, out-of-range or `null` limit value, or `subaccount_id` not allowed.
+         *     - When a maker quote later violates a configured limit, the quote or execution request fails with `account_quote_limit_crossed`.
+         *
+         *     To inspect existing limits, use [private/get_block_rfq_account_quote_limits](https://docs.deribit.com/api-reference/block-rfq/private-get_block_rfq_account_quote_limits).
+         *
+         *     **📖 Related Article:** [Deribit Block RFQ API walkthrough](https://docs.deribit.com/articles/block-rfq-api-walkthrough)
+         *
+         *     **Scope:** `account:read_write` (plus `mainaccount` when `subaccount_id` is provided)
+         *
+         *     [Try in API console](https://test.deribit.com/api_console?method=%2Fprivate%2Fset_block_rfq_account_quote_limits)
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Id of a subaccount */
+                    subaccount_id?: number;
+                    /** @description Currency pair to configure (for example, `btc_usd`). Case-insensitive; returned lowercase with an underscore. */
+                    currency_pair: components["schemas"]["index_name"];
+                    /**
+                     * @description Instrument kind to configure. Block RFQ leg validation matches individual leg kinds (`future`, `option`, `spot`).
+                     *
+                     *     The request parameter is `kind`; response items return it as `instrument_kind`.
+                     */
+                    kind: components["schemas"]["kind"];
+                    /**
+                     * @description Maximum aggregated open quote amount in the same direction for this `(currency_pair, kind)` on a Block RFQ, expressed in leg trade-size units (USD for perpetual and inverse futures; base currency for options and linear futures).
+                     *
+                     *     Must be strictly positive and at most `1.0e13`. Omit to leave unset (`null` in the response); passing `null` is rejected.
+                     */
+                    max_amount?: number;
+                    /**
+                     * @description Maximum allowed deviation from the instrument's mark (reference) price in basis points (`1` bps = `0.01%`). Price bounds are rounded to the instrument's order-book tick size (`ceil` for the minimum sell price, `floor` for the maximum buy price).
+                     *
+                     *     Must be a non-negative integer at most `1.0e13`. Omit to leave unset (`null` in the response); passing `null` is rejected.
+                     */
+                    max_spread?: number;
+                    /** @description Whether Block RFQ quoting is allowed for this `(currency_pair, kind)`. Set to `false` to block quoting. */
+                    allowed: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description JSON-RPC request body */
+            requestBody?: {
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            responses: {
+                /** @description Success response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrivateSetBlockRfqAccountQuoteLimitsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/private/simulate_block_trade": {
         parameters: {
             query?: never;
@@ -4853,7 +5127,15 @@ export interface paths {
         /**
          * @description Retrieves the order book (bids and asks) for a given instrument, along with other market values such as best bid/ask prices, last trade price, mark price, and index price.
          *
-         *     The order book depth can be controlled using the `depth` parameter, which accepts values from 1 to 10000. The response includes price levels sorted by price (bids descending, asks ascending).
+         *     The order book depth can be controlled using the `depth` parameter (default `20`). Any positive integer up to `10000` is accepted and rounded **up** to the nearest supported level (`1`, `5`, `10`, `20`, `50`, `100`, `1000`, `10000`): `depth=2` returns up to `5` levels per side and `depth=101` up to `1000`. The response includes price levels sorted by price (bids descending, asks ascending).
+         *
+         *     If one side of the book is empty, its `bids` / `asks` array is empty and the matching `best_*_price` and `best_*_amount` fields are `0` (not `null`).
+         *
+         *     **Server Caching:** Order book snapshots requested via JSON-RPC/REST are cached server-side for up to 1000ms. For real-time updates without caching delay, subscribe to the WebSocket book channel (`book.{instrument_name}.100ms` / `book.{instrument_name}.agg2` / `book.{instrument_name}.raw`, or grouped `book.{instrument_name}.{group}.{depth}.{interval}`, where WebSocket grouped `depth` accepts only `1`, `10`, or `20` — separate from REST `depth`).
+         *
+         *     **Rate limit:** `public/ticker`, `public/get_order_book` and `public/get_order_book_by_instrument_id` share one rate limit of 1 request per second, with a burst of 5 requests, across all three methods combined. Authenticated requests are counted per sub-account, and non-authenticated requests per IP address. This limit applies in addition to the default non-matching engine limit. Requests over the limit fail with `too_many_requests` (code `10028`). For real-time data, subscribe to `ticker.{instrument_name}.{interval}` or `book.{instrument_name}.{interval}` instead of polling. See [Rate Limits](https://docs.deribit.com/articles/rate-limits).
+         *
+         *     **Errors:** `-32602` (`Invalid params`) when `instrument_name` has a wrong format or the instrument does not exist (`instrument not found`), when `depth` is not a positive integer, or when `depth` is above `10000` (`value is too high`).
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_order_book)
          */
@@ -4862,8 +5144,8 @@ export interface paths {
                 query: {
                     /** @description The instrument name for which to retrieve the order book, see [`public/get_instruments`](#public-get_instruments) to obtain instrument names. */
                     instrument_name: string;
-                    /** @description The number of entries to return for bids and asks, maximum - `10000`. */
-                    depth?: 1 | 5 | 10 | 20 | 50 | 100 | 1000 | 10000;
+                    /** @description The number of price levels to return for bids and asks. Default - `20`, maximum - `10000`. Any positive integer up to the maximum is accepted and rounded **up** to the nearest supported level (`1`, `5`, `10`, `20`, `50`, `100`, `1000`, `10000`), for example `2` returns up to `5` levels per side. */
+                    depth?: number;
                 };
                 header?: never;
                 path?: never;
@@ -4905,7 +5187,11 @@ export interface paths {
         /**
          * @description Retrieves the order book (bids and asks) for a given instrument ID, along with other market values such as best bid/ask prices, last trade price, mark price, and index price.
          *
-         *     This method is similar to `get_order_book` but uses instrument ID instead of instrument name. The order book depth can be controlled using the `depth` parameter, which accepts values from 1 to 10000.
+         *     This method is similar to `public/get_order_book` but uses instrument ID instead of instrument name. The `depth` parameter works the same way: default `20`, any positive integer up to `10000` is accepted and rounded **up** to the nearest supported level (`1`, `5`, `10`, `20`, `50`, `100`, `1000`, `10000`). The response is cached server-side for up to 1000ms. If one side of the book is empty, its array is empty and the matching `best_*_price` / `best_*_amount` fields are `0` (not `null`).
+         *
+         *     **Rate limit:** `public/ticker`, `public/get_order_book` and `public/get_order_book_by_instrument_id` share one rate limit of 1 request per second, with a burst of 5 requests, across all three methods combined. Authenticated requests are counted per sub-account, and non-authenticated requests per IP address. This limit applies in addition to the default non-matching engine limit. Requests over the limit fail with `too_many_requests` (code `10028`). For real-time data, subscribe to `ticker.{instrument_name}.{interval}` or `book.{instrument_name}.{interval}` instead of polling. See [Rate Limits](https://docs.deribit.com/articles/rate-limits).
+         *
+         *     **Errors:** `13020` (`not_found`, with `data.object` = `instrument_id` and `data.key` = the requested ID) when no instrument has the given ID; `-32602` (`Invalid params`) when `instrument_id` or `depth` is not a positive integer, or when `depth` is above `10000` (`value is too high`).
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_order_book_by_instrument_id)
          */
@@ -4914,8 +5200,8 @@ export interface paths {
                 query: {
                     /** @description The instrument ID for which to retrieve the order book, see [`public/get_instruments`](#public-get_instruments) to obtain instrument IDs. */
                     instrument_id: number;
-                    /** @description The number of entries to return for bids and asks, maximum - `10000`. */
-                    depth?: 1 | 5 | 10 | 20 | 50 | 100 | 1000 | 10000;
+                    /** @description The number of price levels to return for bids and asks. Default - `20`, maximum - `10000`. Any positive integer up to the maximum is accepted and rounded **up** to the nearest supported level (`1`, `5`, `10`, `20`, `50`, `100`, `1000`, `10000`), for example `2` returns up to `5` levels per side. */
+                    depth?: number;
                 };
                 header?: never;
                 path?: never;
@@ -4947,72 +5233,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/public/get_last_settlements_by_currency": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * @description Retrieves historical settlement, delivery, and bankruptcy events from all instruments within a given currency.
-         *
-         *     **Settlement vs. delivery:** Settlement is a daily event (at 08:00 UTC) for futures and perpetual positions that converts unrealized profit and loss into realized profit and loss. Option positions do not settle. Delivery is a one-time event that occurs when a futures or options contract expires — any remaining open position is closed at the delivery price. Delivery does not apply to perpetual or spot instruments. Both events take place at 08:00 UTC, which is why they are sometimes conflated.
-         *
-         *     Results can be filtered by settlement type and timestamp. Use pagination parameters (`count` and `continuation`) to retrieve large settlement histories. This data is useful for analyzing historical contract settlements and understanding market events.
-         *
-         *     **Note on `profit_loss` and `session_profit_loss`:** Because this is a public endpoint, these fields are **platform-wide aggregates**, not per-account values. `profit_loss` is the sum of realized P&L of all position holders at the settlement price. `session_profit_loss` is the sum of each holder's total session P&L (realized + unrealized) across all participants.
-         *
-         *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_last_settlements_by_currency)
-         */
-        get: {
-            parameters: {
-                query: {
-                    /**
-                     * @description The currency symbol.
-                     *
-                     *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
-                     */
-                    currency: components["schemas"]["currency"];
-                    /** @description Settlement type */
-                    type?: components["schemas"]["settlement_type"];
-                    /** @description Number of requested items, default - `20`, maximum - `1000` */
-                    count?: number;
-                    /** @description Continuation token for pagination */
-                    continuation?: string;
-                    /** @description The latest timestamp to return result from (milliseconds since the UNIX epoch) */
-                    search_start_timestamp?: components["schemas"]["timestamp"];
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            /** @description JSON-RPC request body */
-            requestBody?: {
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            responses: {
-                /** @description Success response */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["PublicSettlementResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/public/get_book_summary_by_currency": {
         parameters: {
             query?: never;
@@ -5026,6 +5246,12 @@ export interface paths {
          *     **Note:** `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). `volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late.
          *
          *     Results can be filtered by instrument kind (future, option, etc.). This method provides a quick overview of market activity across all instruments for a currency.
+         *
+         *     **Selection:**
+         *     - Without `kind`, the selection is not limited to instruments with a visible order book, and spot instruments whose base or quote currency matches `currency` are included as well.
+         *     - With an explicit `kind`, only instruments with a visible order book (`open`, `settlement`, `locked`, `halted`) are returned.
+         *     - The result is always an array. Instruments without order book information are skipped, so it can be empty.
+         *     - Fields depend on the instrument kind: `open_interest` is returned for derivatives only, `current_funding` / `funding_8h` for perpetuals only, and `mark_iv`, `underlying_index`, `underlying_price`, `interest_rate` for options only. Price fields (`bid_price`, `ask_price`, `mid_price`, `last`, `low`, `high`) and `estimated_delivery_price` (for example on spot instruments) can be `null`.
          *
          *     **Note:** For real-time updates, we recommend using the WebSocket subscription to `ticker.{instrument_name}.{interval}` instead of polling this endpoint.
          *
@@ -5089,7 +5315,9 @@ export interface paths {
          *
          *     **Note:** `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). `volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late.
          *
-         *     This method provides a quick overview of current market activity and liquidity for a single instrument.
+         *     This method provides a quick overview of current market activity and liquidity for a single instrument. The result is an array with a single element (empty if no order book information is available).
+         *
+         *     The instrument must have a visible order book (`open`, `settlement`, `locked` or `halted`); otherwise the call fails with `-32602` (`Invalid params`, reason `instrument is not open`). Fields depend on the instrument kind in the same way as in `public/get_book_summary_by_currency`: `open_interest` for derivatives only, `current_funding` / `funding_8h` for perpetuals only, and `mark_iv`, `underlying_index`, `underlying_price`, `interest_rate` for options only. Price fields and `estimated_delivery_price` can be `null`.
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_book_summary_by_instrument)
          */
@@ -5117,68 +5345,6 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["PublicGetBookSummaryResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/public/get_last_settlements_by_instrument": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * @description Retrieves historical settlement, delivery, and bankruptcy events for a specific instrument.
-         *
-         *     **Settlement vs. delivery:** Settlement is a daily event (at 08:00 UTC) for futures and perpetual positions that converts unrealized profit and loss into realized profit and loss. Option positions do not settle. Delivery is a one-time event that occurs when a futures or options contract expires — any remaining open position is closed at the delivery price. Delivery does not apply to perpetual or spot instruments. Both events take place at 08:00 UTC, which is why they are sometimes conflated.
-         *
-         *     Results can be filtered by settlement type and timestamp. Use pagination parameters (`count` and `continuation`) to retrieve large settlement histories. This method is useful for tracking settlement history for a specific instrument.
-         *
-         *     **Note on `profit_loss` and `session_profit_loss`:** Because this is a public endpoint, these fields are **platform-wide aggregates**, not per-account values. `profit_loss` is the sum of realized P&L of all position holders at the settlement price. `session_profit_loss` is the sum of each holder's total session P&L (realized + unrealized) across all participants.
-         *
-         *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_last_settlements_by_instrument)
-         */
-        get: {
-            parameters: {
-                query: {
-                    /** @description Instrument name */
-                    instrument_name: components["schemas"]["instrument_name"];
-                    /** @description Settlement type */
-                    type?: components["schemas"]["settlement_type"];
-                    /** @description Number of requested items, default - `20`, maximum - `1000` */
-                    count?: number;
-                    /** @description Continuation token for pagination */
-                    continuation?: string;
-                    /** @description The latest timestamp to return result from (milliseconds since the UNIX epoch) */
-                    search_start_timestamp?: components["schemas"]["timestamp"];
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            /** @description JSON-RPC request body */
-            requestBody?: {
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            responses: {
-                /** @description Success response */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["PublicSettlementResponse"];
                     };
                 };
             };
@@ -5311,7 +5477,11 @@ export interface paths {
         /**
          * @description Retrieves the current index price value for a given index name. Index prices are used as reference prices for mark price calculations and settlement.
          *
-         *     Use `get_index_price_names` or `get_supported_index_names` to retrieve available index names.
+         *     `index_name` is required and must be written in lowercase, exactly as returned by `public/get_index_price_names` (for example `btc_usd`, `eth_usdc`). The accepted names are checked against the indexes configured on the server, so use `public/get_index_price_names` as the source of valid names; `public/get_supported_index_names` is built from supported currency pairs and may differ.
+         *
+         *     The result contains `index_price` and `estimated_delivery_price`.
+         *
+         *     **Errors:** `-32602` (`Invalid params`, reason `invalid index`) when `index_name` is not a currently supported index name, including names written in a different case (for example `BTC_USD`).
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_index_price)
          */
@@ -5509,9 +5679,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves trading instruments, filtered by `currency` and optional `kind`. Responses are cached for about 1 minute and can be stale relative to live book state.
+         * @description Retrieves trading instruments, filtered by optional `currency` (default `any`, i.e. every settlement currency) and optional `kind`. Responses are cached for about 1 minute and can be stale relative to live book state.
          *
-         *     **Note - This method has distinct API rate limiting requirements:** Sustained rate: 1 request/second. To avoid rate limits, we recommend using either the REST requests for server-cached data or the WebSocket subscription to [instrument_state.{kind}.{currency}](https://docs.deribit.com/subscriptions/market-data/instrumentstatekindcurrency) for real-time updates. For more information, see [Rate Limits](https://docs.deribit.com/articles/rate-limits).
+         *     **Note - This method has distinct API rate limiting requirements:** Sustained rate: 1 request/second, with a burst of up to 50 requests, counted per client IP address. To avoid rate limits, we recommend using either the REST requests for server-cached data or the WebSocket subscription to [instrument_state.{kind}.{currency}](https://docs.deribit.com/subscriptions/market-data/instrumentstatekindcurrency) for real-time updates. For more information, see [Rate Limits](https://docs.deribit.com/articles/rate-limits).
          *
          *     With `expired=false` (default) the list is not limited to tradable books. It includes visible instruments (`open`, `settlement`, `locked`, `halted`) plus inactive non-combo instruments. Inactive combos are omitted; combo kinds (`future_combo`, `option_combo`) return only visible books. `is_active` can therefore be `false` on this default list. Only `state` `open` accepts new orders.
          *
@@ -5521,7 +5691,7 @@ export interface paths {
          *
          *     Spot matching is different. A spot's settlement field is the pair symbol (for example `BTC_USDC`), not `BTC` or `USDC`. When `expired=false` and `kind` is omitted/`any` for a specific currency, the response unions (1) derivatives with that settlement currency and (2) spots whose base or quote is that currency. `kind=spot` with a specific currency matches spots on either side of the pair. `expired=true` does not apply that extra spot union, so recently delivered spots are not returned under `currency=BTC`.
          *
-         *     Results are sorted with perpetuals first, then by expiration. Each instrument includes `underlying_type`. Spot routed to Coinbase Exchange includes `is_cbe_routed` / `is_csr`. Set `extended=true` for extra commission and (on futures) trading bandwidth/perpetual fields that `public/get_instrument` does not return.
+         *     Results are sorted with perpetuals and spots first, then dated instruments by expiration. Each instrument includes `underlying_type`. Spot routed to Coinbase Exchange includes `is_cbe_routed` / `is_csr`. Set `extended=true` for extra commission and (on futures) trading bandwidth/perpetual fields that `public/get_instrument` does not return.
          *
          *     **📖 Related Articles:**
          *     - [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
@@ -5532,13 +5702,13 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
+                query?: {
                     /**
-                     * @description The currency symbol or `"any"` for all.
+                     * @description The currency symbol or `"any"` for all. Optional - when omitted, defaults to `"any"`.
                      *
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
-                    currency: components["schemas"]["currency_with_any"];
+                    currency?: components["schemas"]["currency_with_any"];
                     /**
                      * @description Instrument kind. Omit the parameter or pass `"any"` for every kind.
                      *
@@ -5594,7 +5764,7 @@ export interface paths {
          *
          *     `is_active` is true while the order book is visible (`open`, `settlement`, `locked`, or `halted`). It is not the same as tradable: only `state` `open` accepts new orders. After delivery the book becomes `delivered` (`is_active` false) and is later archivized.
          *
-         *     Spot instruments omit `settlement_currency` and `settlement_period`. Spot routed to Coinbase Exchange also omit block-trade fields and include `is_cbe_routed` / `is_csr` (present only when `true`). Futures include `max_leverage` and `max_non_default_leverage`. Some USDC spot pairs that support margin loans also include `max_leverage`. Perpetuals still have `expiration_timestamp`.
+         *     Spot instruments omit `settlement_currency` and `settlement_period`. Spot routed to Coinbase Exchange also omit block-trade fields and include `is_cbe_routed` / `is_csr` (present only when `true`). Futures include `max_leverage` and `max_non_default_leverage`. Spot instruments include `max_leverage` only on margin-loan (cross) pairs: for USDC-quoted pairs with a borrowable base currency it is derived from the loan margin rate, and for other such pairs it is `1`. On all other spot instruments the field is omitted. Perpetuals still have `expiration_timestamp`.
          *
          *     **📖 Related Article:** [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)
          *
@@ -6039,11 +6209,18 @@ export interface paths {
         /**
          * @description Retrieves the latest trades that have occurred for a specific instrument. Returns trade details including price, amount, direction, timestamp, and trade ID.
          *
-         *     Results can be filtered by sequence number range or timestamp range. Use the `count` parameter to limit the number of trades returned, and `sorting` to control the order (ascending or descending by trade ID).
+         *     Results can be filtered by sequence number range (`start_seq`, `end_seq`) or millisecond timestamp range (`start_timestamp`, `end_timestamp`). Use the `count` parameter to limit the number of trades returned (default `10`, maximum `1000`), and `sorting` to control the order. Use `has_more` in the response to detect that more trades are available.
+         *
+         *     **Constraints:**
+         *     - `start_seq` and `start_timestamp` cannot be sent together, and neither can `end_seq` and `end_timestamp` (`-32602`, reasons `start_bound_already_defined` / `end_bound_already_defined`). Only the same side of the range is checked.
+         *     - Timestamps and sequence numbers must be non-negative integers. `start_timestamp` cannot be in the future or later than `end_timestamp` (`-32602`, with the reason in `data.reason`).
+         *     - `count` above `1000` returns `-32602` (`value is too high`).
+         *     - If `end_timestamp` is older than the recent trade history kept by the server, the call succeeds with `trades: []` and `has_more: false`. An empty result therefore does not prove that no trades ever existed in that period.
+         *     - When `sorting` is omitted, results are ascending if a start bound is supplied and descending otherwise.
          *
          *     **Note:** Block RFQ trades with delayed publication are returned only after their publication time (`block_delayed`). They keep their original `timestamp` and `trade_seq`, so results for a past time or sequence range can gain trades after publication.
          *
-         *     **Note:** For spot instruments routed to Coinbase Exchange, this call is not supported. Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history.
+         *     **Note:** For spot instruments routed to Coinbase Exchange, this call is not supported and fails with error `11060` (`not_supported_for_coinbase_routed_spot`). Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history.
          *
          *     **📖 Related Article:** [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)
          *
@@ -6054,17 +6231,17 @@ export interface paths {
                 query: {
                     /** @description Instrument name */
                     instrument_name: components["schemas"]["instrument_name"];
-                    /** @description Inclusive sequence number of the first trade to return; cannot be combined with start_timestamp. */
+                    /** @description The sequence number of the first trade to be returned. Non-negative integer. Cannot be combined with `start_timestamp`. */
                     start_seq?: number;
-                    /** @description Inclusive sequence number of the last trade to return; cannot be combined with end_timestamp. */
+                    /** @description The sequence number of the last trade to be returned. Non-negative integer. Cannot be combined with `end_timestamp`. */
                     end_seq?: number;
-                    /** @description Inclusive earliest timestamp (milliseconds since the Unix epoch); cannot be combined with a start_id or start_seq bound. */
+                    /** @description The earliest timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. Cannot be in the future or later than `end_timestamp`. Cannot be combined with `start_seq`. */
                     start_timestamp?: components["schemas"]["timestamp"];
-                    /** @description Inclusive latest timestamp (milliseconds since the Unix epoch). */
+                    /** @description The most recent timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. If it is older than the recent trade history kept by the server, an empty result is returned (see the method description). Cannot be combined with `end_seq`. */
                     end_timestamp?: components["schemas"]["timestamp"];
                     /** @description Number of requested items, default - `10`, maximum - `1000` */
                     count?: number;
-                    /** @description Result ordering: asc, desc, or the method-specific default. */
+                    /** @description Direction of results sorting: `asc` (oldest first) or `desc` (newest first). When omitted or `default`, results are ascending if a start bound (`start_seq` or `start_timestamp`) is supplied and descending otherwise, so the default is a deterministic order. An explicit `asc` / `desc` is always honoured. */
                     sorting?: components["schemas"]["sorting"];
                 };
                 header?: never;
@@ -6107,11 +6284,17 @@ export interface paths {
         /**
          * @description Retrieves the latest trades that have occurred for a specific instrument within a specified time range. Returns trade details including price, amount, direction, timestamp, and trade ID.
          *
-         *     Use the `count` parameter to limit the number of trades returned, and `sorting` to control the order (ascending or descending by trade ID). This method is useful for analyzing trading activity over specific time periods.
+         *     At least one of `start_timestamp` and `end_timestamp` is required; both can be sent together. Use the `count` parameter to limit the number of trades returned (default `10`, maximum `1000`), and `sorting` to control the order. This method is useful for analyzing trading activity over specific time periods.
+         *
+         *     **Constraints:**
+         *     - Timestamps must be non-negative integers. `start_timestamp` cannot be in the future or later than `end_timestamp` (`-32602`, with the reason in `data.reason`).
+         *     - `count` above `1000` returns `-32602` (`value is too high`).
+         *     - If `end_timestamp` is older than the recent trade history kept by the server, the call succeeds with `trades: []` and `has_more: false`. An empty result therefore does not prove that no trades ever existed in that period.
+         *     - When `sorting` is omitted, results are ascending if a start bound is supplied and descending otherwise.
          *
          *     **Note:** Block RFQ trades with delayed publication are returned only after their publication time (`block_delayed`). They keep their original `timestamp` and `trade_seq`, so results for a past time or sequence range can gain trades after publication.
          *
-         *     **Note:** For spot instruments routed to Coinbase Exchange, this call is not supported. Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history.
+         *     **Note:** For spot instruments routed to Coinbase Exchange, this call is not supported and fails with error `11060` (`not_supported_for_coinbase_routed_spot`). Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history.
          *
          *     **📖 Related Article:** [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)
          *
@@ -6122,13 +6305,13 @@ export interface paths {
                 query: {
                     /** @description Instrument name */
                     instrument_name: components["schemas"]["instrument_name"];
-                    /** @description Inclusive earliest timestamp (milliseconds since the Unix epoch). Time-based methods require at least one of start_timestamp or end_timestamp. */
+                    /** @description The earliest timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. Cannot be in the future or later than `end_timestamp`. At least one of `start_timestamp` and `end_timestamp` must be provided. */
                     start_timestamp?: components["schemas"]["timestamp"];
-                    /** @description Inclusive latest timestamp (milliseconds since the Unix epoch). Time-based methods require at least one of start_timestamp or end_timestamp. */
+                    /** @description The most recent timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. If it is older than the recent trade history kept by the server, an empty result is returned (see the method description). At least one of `start_timestamp` and `end_timestamp` must be provided. */
                     end_timestamp?: components["schemas"]["timestamp"];
                     /** @description Number of requested items, default - `10`, maximum - `1000` */
                     count?: number;
-                    /** @description Result ordering: asc, desc, or the method-specific default. */
+                    /** @description Direction of results sorting: `asc` (oldest first) or `desc` (newest first). When omitted or `default`, results are ascending if a start bound (`start_timestamp`) is supplied and descending otherwise, so the default is a deterministic order. An explicit `asc` / `desc` is always honoured. */
                     sorting?: components["schemas"]["sorting"];
                 };
                 header?: never;
@@ -6171,11 +6354,20 @@ export interface paths {
         /**
          * @description Retrieves the latest trades that have occurred for instruments in a specific currency. Returns trade details including price, amount, direction, timestamp, and trade ID for all instruments in the currency.
          *
-         *     Results can be filtered by instrument kind and trade ID range or timestamp range. Use the `count` parameter to limit the number of trades returned, and `sorting` to control the order (ascending or descending by trade ID).
+         *     Results can be filtered by instrument kind (and, for options, by `option_kind`) and trade ID range or timestamp range. Use the `count` parameter to limit the number of trades returned (default `10`, maximum `1000`), and `sorting` to control the order.
+         *
+         *     **Constraints:**
+         *     - `start_id` and `start_timestamp` cannot be sent together, and neither can `end_id` and `end_timestamp` (`-32602`, reasons `start_bound_already_defined` / `end_bound_already_defined`). Only the same side of the range is checked.
+         *     - Trade IDs must belong to the requested `currency` (for example `ETH-15` with `currency=ETH`); otherwise `-32602` (`wrong currency`).
+         *     - `option_kind` is accepted only together with `kind=option`.
+         *     - Timestamps must be non-negative integers. `start_timestamp` cannot be in the future or later than `end_timestamp` (`-32602`, with the reason in `data.reason`).
+         *     - `count` above `1000` returns `-32602` (`value is too high`).
+         *     - If `end_timestamp` is older than the recent trade history kept by the server, the call succeeds with `trades: []` and `has_more: false`. An empty result therefore does not prove that no trades ever existed in that period.
+         *     - When `sorting` is omitted, results are ascending if a start bound is supplied and descending otherwise.
          *
          *     **Note:** Block RFQ trades with delayed publication are returned only after their publication time (`block_delayed`). They keep their original `timestamp` and `trade_seq`, so results for a past time or sequence range can gain trades after publication.
          *
-         *     **Note:** For currencies with spot instruments routed to Coinbase Exchange, this call is not supported when `kind` is `spot` or `any` — and `any` is the default when `kind` is omitted. A currency counts as routed when it is the base or the quote of a routed pair. Other kinds are unaffected. Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history by instrument.
+         *     **Note:** For currencies with spot instruments routed to Coinbase Exchange, this call is not supported when `kind` is `spot` or `any` (error `11060`, `not_supported_for_coinbase_routed_spot`) — and `any` is the default when `kind` is omitted, so pass a derivative `kind` (for example `future` or `option`) to avoid it. A currency counts as routed when it is the base or the quote of a routed pair. Other kinds are unaffected. Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history by instrument.
          *
          *     **📖 Related Articles:**
          *     - [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
@@ -6194,17 +6386,19 @@ export interface paths {
                     currency: components["schemas"]["currency"];
                     /** @description Instrument kind, `"combo"` for any combo or `"any"` for all. If not provided instruments of all kinds are considered */
                     kind?: components["schemas"]["kind_with_combo_all"];
-                    /** @description The ID of the first trade to be returned. Number for BTC trades, or hyphen name in ex. `"ETH-15"` # `"ETH_USDC-16"` */
+                    /** @description Option type filter: `call`, `put` or `any`. Valid only when `kind` is `option`; with any other `kind` the request fails with `-32602`. Omitting it is equivalent to `any`. */
+                    option_kind?: "call" | "put" | "any";
+                    /** @description The ID of the first trade to be returned. Number for BTC trades, or hyphen name in ex. `"ETH-15"` # `"ETH_USDC-16"`. The currency prefix must match the requested `currency`, otherwise the request fails with `-32602` (`wrong currency`). Cannot be combined with `start_timestamp`. */
                     start_id?: components["schemas"]["trade_id"];
-                    /** @description The ID of the last trade to be returned. Number for BTC trades, or hyphen name in ex. `"ETH-15"` # `"ETH_USDC-16"` */
+                    /** @description The ID of the last trade to be returned. Number for BTC trades, or hyphen name in ex. `"ETH-15"` # `"ETH_USDC-16"`. The currency prefix must match the requested `currency`, otherwise the request fails with `-32602` (`wrong currency`). Cannot be combined with `end_timestamp`. */
                     end_id?: components["schemas"]["trade_id"];
-                    /** @description Inclusive earliest timestamp (milliseconds since the Unix epoch); cannot be combined with a start_id or start_seq bound. */
+                    /** @description The earliest timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. Cannot be in the future or later than `end_timestamp`. Cannot be combined with `start_id`. */
                     start_timestamp?: components["schemas"]["timestamp"];
-                    /** @description Inclusive latest timestamp (milliseconds since the Unix epoch). */
+                    /** @description The most recent timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. If it is older than the recent trade history kept by the server, an empty result is returned (see the method description). Cannot be combined with `end_id`. */
                     end_timestamp?: components["schemas"]["timestamp"];
                     /** @description Number of requested items, default - `10`, maximum - `1000` */
                     count?: number;
-                    /** @description Result ordering: asc, desc, or the method-specific default. */
+                    /** @description Direction of results sorting: `asc` (oldest first) or `desc` (newest first). When omitted or `default`, results are ascending if a start bound (`start_id` or `start_timestamp`) is supplied and descending otherwise, so the default is a deterministic order. An explicit `asc` / `desc` is always honoured. */
                     sorting?: components["schemas"]["sorting"];
                 };
                 header?: never;
@@ -6247,17 +6441,22 @@ export interface paths {
         /**
          * @description Retrieves the latest trades that have occurred for instruments in a specific currency within a specified time range. Returns trade details including price, amount, direction, timestamp, and trade ID.
          *
-         *     Results can be filtered by instrument kind. Use the `count` parameter to limit the number of trades returned, and `sorting` to control the order (ascending or descending by trade ID).
+         *     At least one of `start_timestamp` and `end_timestamp` is required; both can be sent together. Results can be filtered by instrument kind (and, for options, by `option_kind`). Use the `count` parameter to limit the number of trades returned (default `10`, maximum `1000`), and `sorting` to control the order.
+         *
+         *     **Constraints:**
+         *     - `option_kind` is accepted only together with `kind=option`.
+         *     - Timestamps must be non-negative integers. `start_timestamp` cannot be in the future or later than `end_timestamp` (`-32602`, with the reason in `data.reason`).
+         *     - `count` above `1000` returns `-32602` (`value is too high`).
+         *     - If `end_timestamp` is older than the recent trade history kept by the server, the call succeeds with `trades: []` and `has_more: false`. An empty result therefore does not prove that no trades ever existed in that period.
+         *     - When `sorting` is omitted, results are ascending if a start bound is supplied and descending otherwise.
          *
          *     **Note:** Block RFQ trades with delayed publication are returned only after their publication time (`block_delayed`). They keep their original `timestamp` and `trade_seq`, so results for a past time or sequence range can gain trades after publication.
          *
-         *     **Note:** For currencies with spot instruments routed to Coinbase Exchange, this call is not supported when `kind` is `spot` or `any` — and `any` is the default when `kind` is omitted. A currency counts as routed when it is the base or the quote of a routed pair. Other kinds are unaffected. Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history by instrument.
+         *     **Note:** For currencies with spot instruments routed to Coinbase Exchange, this call is not supported when `kind` is `spot` or `any` (error `11060`, `not_supported_for_coinbase_routed_spot`) — and `any` is the default when `kind` is omitted, so pass a derivative `kind` (for example `future` or `option`) to avoid it. A currency counts as routed when it is the base or the quote of a routed pair. Other kinds are unaffected. Use [Get product trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades) directly for full trade history by instrument.
          *
          *     **📖 Related Articles:**
          *     - [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
          *     - [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)
-         *
-         *     **Scope:** `trade:read`
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fpublic%2Fget_last_trades_by_currency_and_time)
          */
@@ -6272,13 +6471,15 @@ export interface paths {
                     currency: components["schemas"]["currency"];
                     /** @description Instrument kind, `"combo"` for any combo or `"any"` for all. If not provided instruments of all kinds are considered */
                     kind?: components["schemas"]["kind_with_combo_all"];
-                    /** @description Inclusive earliest timestamp (milliseconds since the Unix epoch). Time-based methods require at least one of start_timestamp or end_timestamp. */
+                    /** @description Option type filter: `call`, `put` or `any`. Valid only when `kind` is `option`; with any other `kind` the request fails with `-32602`. Omitting it is equivalent to `any`. */
+                    option_kind?: "call" | "put" | "any";
+                    /** @description The earliest timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. Cannot be in the future or later than `end_timestamp`. At least one of `start_timestamp` and `end_timestamp` must be provided. */
                     start_timestamp?: components["schemas"]["timestamp"];
-                    /** @description Inclusive latest timestamp (milliseconds since the Unix epoch). Time-based methods require at least one of start_timestamp or end_timestamp. */
+                    /** @description The most recent timestamp to return result from (milliseconds since the UNIX epoch). Non-negative integer. If it is older than the recent trade history kept by the server, an empty result is returned (see the method description). At least one of `start_timestamp` and `end_timestamp` must be provided. */
                     end_timestamp?: components["schemas"]["timestamp"];
                     /** @description Number of requested items, default - `10`, maximum - `1000` */
                     count?: number;
-                    /** @description Result ordering: asc, desc, or the method-specific default. */
+                    /** @description Direction of results sorting: `asc` (oldest first) or `desc` (newest first). When omitted or `default`, results are ascending if a start bound (`start_timestamp`) is supplied and descending otherwise, so the default is a deterministic order. An explicit `asc` / `desc` is always honoured. */
                     sorting?: components["schemas"]["sorting"];
                 };
                 header?: never;
@@ -6422,11 +6623,18 @@ export interface paths {
         /**
          * @description Retrieves publicly available market data formatted for generating TradingView-compatible candle charts. The data includes open, high, low, close (OHLC) prices and volume for specified time intervals.
          *
-         *     Use the `chart_resolution` parameter to specify the candle interval (e.g., 1m, 5m, 1h, 1d). This method provides the standard format used by TradingView and other charting platforms.
+         *     Use the `resolution` parameter to specify the candle interval: a number of minutes (`1`, `3`, `5`, `10`, `15`, `30`, `60`, `120`, `180`, `360`, `720`) or `1D` for daily candles. This method provides the standard format used by TradingView and other charting platforms.
+         *
+         *     **Behavior:**
+         *     - `instrument_name`, `start_timestamp`, `end_timestamp` and `resolution` are all required. Timestamps must be integers (milliseconds since the UNIX epoch).
+         *     - A positive number of minutes that is not in the supported list fails with `-32602` (`unsupported resolution`). A value that does not start with a positive number (for example `abc` or `0`) falls back to `30` minutes. Only the leading number is read, so `1h` or `5m` are treated as `1` and `5` minutes and `1d` as `1` minute; use exactly `1D` (or `D`) for daily candles.
+         *     - If the requested range spans more than 5000 candles (the default limit) of the chosen resolution, the start of the range is moved forward so that the latest candles ending at `end_timestamp` are returned. Start and end are also rounded to candle boundaries, so the number of returned candles is not guaranteed to be exactly 5000.
+         *     - When there are no candles for the range, the call succeeds with `status` set to `no_data` and empty `ticks`, `volume`, `cost`, `open`, `close`, `high` and `low` arrays.
+         *     - Results are cached on the server for about 15 seconds. If the chart search times out, the call fails with `13028` (`temporarily_unavailable`); retry later.
          *
          *     **Note:** Block Trades and Block RFQ trades are not included in chart prices or volume.
          *
-         *     **Note:** For spot instruments routed to Coinbase Exchange, this call is not supported. Use [Get product candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) instead.
+         *     **Note:** For spot instruments routed to Coinbase Exchange, this call is not supported. The call fails with `11060` (`not_supported_for_coinbase_routed_spot`). Use [Get product candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) instead.
          *
          *     **📖 Related Article:** [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)
          *
@@ -6441,8 +6649,8 @@ export interface paths {
                     start_timestamp: components["schemas"]["timestamp"];
                     /** @description The most recent timestamp to return result from (milliseconds since the UNIX epoch) */
                     end_timestamp: components["schemas"]["timestamp"];
-                    /** @description Chart bars resolution in minutes, or `1D` / `D` for daily bars. */
-                    resolution: "1" | "3" | "5" | "10" | "15" | "30" | "60" | "120" | "180" | "360" | "720" | "1D" | "D";
+                    /** @description Chart bars resolution: a number of full minutes (`1`, `3`, `5`, `10`, `15`, `30`, `60`, `120`, `180`, `360`, `720`) or `1D` (also accepted as `D`) for daily candles. Required. A number is accepted as a JSON string or integer. */
+                    resolution: ("1" | "3" | "5" | "10" | "15" | "30" | "60" | "120" | "180" | "360" | "720" | "1D" | "D") | (1 | 3 | 5 | 10 | 15 | 30 | 60 | 120 | 180 | 360 | 720);
                 };
                 header?: never;
                 path?: never;
@@ -6548,7 +6756,13 @@ export interface paths {
          *
          *     This is a lightweight method for getting current market data for a single instrument. For real-time updates, consider using WebSocket subscriptions to ticker channels.
          *
+         *     `open_interest` and `estimated_delivery_price` are returned for derivatives only; spot tickers do not include them. If one side of the book is empty, the matching `best_*_price` and `best_*_amount` fields are `0` (not `null`).
+         *
          *     **Note:** `stats.volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late. Trades with delayed publication do not affect `last_price` or the 24-hour `high`, `low` and `price_change`. `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). For spot instruments routed to Coinbase Exchange, `volume_notional`, `volume_usd` and their `_realtime`/`_delayed` breakdowns are omitted from `stats`.
+         *
+         *     **Rate limit:** `public/ticker`, `public/get_order_book` and `public/get_order_book_by_instrument_id` share one rate limit of 1 request per second, with a burst of 5 requests, across all three methods combined. Authenticated requests are counted per sub-account, and non-authenticated requests per IP address. This limit applies in addition to the default non-matching engine limit. Requests over the limit fail with `too_many_requests` (code `10028`). For real-time data, subscribe to `ticker.{instrument_name}.{interval}` or `book.{instrument_name}.{interval}` instead of polling. See [Rate Limits](https://docs.deribit.com/articles/rate-limits).
+         *
+         *     **Errors:** `-32602` (`Invalid params`) when `instrument_name` has a wrong format, is not found (`instrument not found`), or refers to an archived instrument (`instrument is not active`).
          *
          *     **📖 Related Articles:**
          *     - [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)
@@ -7449,7 +7663,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves settlement, delivery, and bankruptcy events that have affected your account for a specific currency.
+         * @description Retrieves settlement, delivery, and exercise events that have affected your account for a specific currency.
+         *
+         *     **Account values:** `position`, `profit_loss` and `funding` are your account's own values. `session_profit_loss` is the exception: it is a platform-wide value, the same on every record from the same settlement session.
          *
          *     **Settlement vs. delivery:** Settlement is a daily event (at 08:00 UTC) for futures and perpetual positions that converts unrealized profit and loss into realized profit and loss. Option positions do not settle. Delivery is a one-time event that occurs when a futures or options contract expires — any remaining open position is closed at the delivery price. Delivery does not apply to perpetual or spot instruments. Both events take place at 08:00 UTC, which is why they are sometimes conflated.
          *
@@ -7515,7 +7731,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves settlement, delivery, and bankruptcy events for a specific instrument that have affected your account.
+         * @description Retrieves settlement, delivery, and exercise events for a specific instrument that have affected your account.
+         *
+         *     **Account values:** `position`, `profit_loss` and `funding` are your account's own values. `session_profit_loss` is the exception: it is a platform-wide value, the same on every record from the same settlement session.
          *
          *     **Settlement vs. delivery:** Settlement is a daily event (at 08:00 UTC) for futures and perpetual positions that converts unrealized profit and loss into realized profit and loss. Option positions do not settle. Delivery is a one-time event that occurs when a futures or options contract expires — any remaining open position is closed at the delivery price. Delivery does not apply to perpetual or spot instruments. Both events take place at 08:00 UTC, which is why they are sometimes conflated.
          *
@@ -9154,7 +9372,7 @@ export interface paths {
                     /**
                      * @description The order type, default: `"limit"`
                      *
-                     *     `stop_limit`, `stop_market`, `take_limit`, `take_market`, and `trailing_stop` (trigger/algo order types) are not supported for `option` and `option_combo` instruments.
+                     *     `stop_limit`, `stop_market`, `take_limit`, `take_market`, and `trailing_stop` (trigger/algo order types) are not supported for `option_combo` instruments. For `option` instruments, these trigger/algo order types are currently disabled on some environments; where they are, they are rejected for options and any open ones are cancelled (other option order types are not affected). When enabled for `option` instruments, they cannot be combined with the `advanced` parameter or with linked orders (`linked_order_type`).
                      *
                      *     For spot trading routed to Coinbase Exchange, only `"market"`, `"limit"` and `"stop_limit"` orders are supported. Other order types will be rejected.
                      */
@@ -9181,7 +9399,7 @@ export interface paths {
                     trigger_price?: number;
                     /** @description Positive deviation from the price peak at which the order triggers; required for trailing_stop. */
                     trigger_offset?: number;
-                    /** @description <p>Defines the trigger type. Required for `"Stop-Loss"`, `"Take-Profit"` and `"Trailing"` trigger orders</p> <p>For stop-limit orders routed to Coinbase Exchange, only `"last_price"` is allowed.</p> */
+                    /** @description <p>Defines the trigger type. Required for `"Stop-Loss"`, `"Take-Profit"` and `"Trailing"` trigger orders</p> <p>For stop-limit orders routed to Coinbase Exchange, only `"last_price"` is allowed.</p> <p>For options, `"index_price"` is not allowed, and `"last_price"` is only allowed once the instrument has traded.</p> */
                     trigger?: components["schemas"]["trigger"];
                     /** @description Advanced option order type. (Only for options. Advanced USD orders are not supported for linear options.) */
                     advanced?: components["schemas"]["advanced"];
@@ -9307,7 +9525,7 @@ export interface paths {
                     /**
                      * @description The order type, default: `"limit"`
                      *
-                     *     `stop_limit`, `stop_market`, `take_limit`, `take_market`, and `trailing_stop` (trigger/algo order types) are not supported for `option` and `option_combo` instruments.
+                     *     `stop_limit`, `stop_market`, `take_limit`, `take_market`, and `trailing_stop` (trigger/algo order types) are not supported for `option_combo` instruments. For `option` instruments, these trigger/algo order types are currently disabled on some environments; where they are, they are rejected for options and any open ones are cancelled (other option order types are not affected). When enabled for `option` instruments, they cannot be combined with the `advanced` parameter or with linked orders (`linked_order_type`).
                      *
                      *     For spot trading routed to Coinbase Exchange, only `"market"`, `"limit"` and `"stop_limit"` orders are supported. Other order types will be rejected.
                      */
@@ -9334,7 +9552,7 @@ export interface paths {
                     trigger_price?: number;
                     /** @description Positive deviation from the price peak at which the order triggers; required for trailing_stop. */
                     trigger_offset?: number;
-                    /** @description <p>Defines the trigger type. Required for `"Stop-Loss"`, `"Take-Profit"` and `"Trailing"` trigger orders</p> <p>For stop-limit orders routed to Coinbase Exchange, only `"last_price"` is allowed.</p> */
+                    /** @description <p>Defines the trigger type. Required for `"Stop-Loss"`, `"Take-Profit"` and `"Trailing"` trigger orders</p> <p>For stop-limit orders routed to Coinbase Exchange, only `"last_price"` is allowed.</p> <p>For options, `"index_price"` is not allowed, and `"last_price"` is only allowed once the instrument has traded.</p> */
                     trigger?: components["schemas"]["trigger"];
                     /** @description Advanced option order type. (Only for options. Advanced USD orders are not supported for linear options.) */
                     advanced?: components["schemas"]["advanced"];
@@ -10262,7 +10480,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieve the latest user deposits. Returns a list of deposit transactions with their status, amounts, addresses, confirmations, and other relevant details.
+         * @description Retrieve the latest user deposits. Returns a list of deposit transactions with their status, amounts, addresses, and other relevant details, together with the total number of deposits available in `count`.
+         *
+         *     `currency` is required. Legacy wallet type accounts can request wallet currencies only; Coinbase wallet type accounts can request any portfolio currency.
+         *
+         *     A deposit rejected during compliance checks and returned to the sender is reported with `state` `refunded` and the `refund_transaction_id` of the refund.
+         *
+         *     **Coinbase wallet type**
+         *
+         *     The list contains the Coinbase deposits of the account (objects with a `uuid`) first, followed by the historical legacy deposits. `count` is the total of both groups, and `offset` and `count` apply to this combined sequence. Items are ordered newest first within each group, but the two groups are not merged by timestamp. Fields that are not set are omitted from Coinbase deposit objects.
          *
          *     **📖 Related Article:** [Managing Deposits](https://docs.deribit.com/articles/managing-deposits-api)
          *
@@ -10279,9 +10505,9 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description Number of requested items, default - `10`, maximum - `1000` */
+                    /** @description Number of requested items, default - `10`. Must be a positive integer. */
                     count?: number;
-                    /** @description The offset for pagination, default - `0` */
+                    /** @description The offset for pagination, default - `0`. Must not be negative. */
                     offset?: number;
                 };
                 header?: never;
@@ -10328,6 +10554,11 @@ export interface paths {
          *
          *     For Coinbase wallet type accounts the `network` parameter is required and selects the blockchain network of the deposit address. The networks available for each currency are returned by `public/get_currencies` in the `coinbase_networks` field; a network that is not configured for the currency is rejected. An optional `label` can be provided, defaulting to `"deposit address"`. This method is available to institutional Coinbase accounts only.
          *
+         *     **Errors**
+         *
+         *     - Legacy wallet type: `11093` (`max_addr_count_exceeded`) when no further address can be generated for the currency; `11095` (`disabled_deposit_address_creation`) when address creation is disabled, with `reason` `unverified` when the account is not yet verified; `13904` (`security_key_setup_required`) when mandatory TFA applies to the account and no security key is configured for it.
+         *     - Coinbase wallet type: `11050` (`bad_request`, `not_coinbase_insto_user`) for accounts that are not institutional; `-32602` (`network not supported for this currency`) for an unknown `network`; `13028` (`temporarily_unavailable`, `reason` `coinbase_deposit_address_creation_failed`) when the address could not be created.
+         *
          *     **Note:**
          *
          *     For Bitcoin, a new address can be generated every 24 hours.
@@ -10355,7 +10586,7 @@ export interface paths {
                     currency: components["schemas"]["currency"];
                     /** @description Blockchain network resource name (e.g. networks/ethereum-mainnet), for Coinbase wallet types. Available networks are returned by public/get_currencies in coinbase_networks. Requiredness depends on the operation. When resolving an existing address-book entry, it is optional if the entry resolves uniquely; it disambiguates an address present on multiple networks. */
                     network?: string;
-                    /** @description Label of the deposit address. **Coinbase wallet type only.** */
+                    /** @description Label of the deposit address, default `"deposit address"`, maximum 50 bytes (longer values are rejected with `-32602`, `too long`). **Coinbase wallet type only.** */
                     label?: components["schemas"]["address_label"];
                 };
                 header?: never;
@@ -10398,9 +10629,11 @@ export interface paths {
         /**
          * @description Retrieve the current deposit address for the specified currency. Returns the most recently created or used deposit address for receiving funds.
          *
+         *     The result is `null` when the account has no deposit address for the currency yet; create one with `private/create_deposit_address`.
+         *
          *     **Coinbase wallet type**
          *
-         *     For Coinbase wallet type accounts the `network` parameter is required and selects the blockchain network of the deposit address. The networks available for each currency are returned by `public/get_currencies` in the `coinbase_networks` field. Returns `null` when no deposit address exists for the given currency and network. This method is available to institutional Coinbase accounts only.
+         *     For Coinbase wallet type accounts the `network` parameter is required and selects the blockchain network of the deposit address. The networks available for each currency are returned by `public/get_currencies` in the `coinbase_networks` field. Returns `null` when no deposit address exists for the given currency and network. This method is available to institutional Coinbase accounts only; other accounts receive `11050` (`bad_request`, `not_coinbase_insto_user`). An unknown `network` fails with `-32602`.
          *
          *     **📖 Related Article:** [Managing Deposits](https://docs.deribit.com/articles/managing-deposits-api)
          *
@@ -10509,27 +10742,34 @@ export interface paths {
         /**
          * @description Creates a new withdrawal request. This method allows you to withdraw funds from your account to an external address. The withdrawal can be configured with priority settings and must use an address from your address book.
          *
-         *     **Withdrawal Checks & Balance Updates**
+         *     **Legacy withdrawal checks**
          *
          *     Withdrawal funds are checked twice: when a user requests a withdrawal and again when they confirm it via the email link. If available funds decrease between these steps, the withdrawal may be rejected.
          *
          *     A withdrawal may also be rejected if the on-chain fee increases between the request and confirmation.
          *
-         *     The withdrawal amount is deducted only after all checks pass and the transaction is scheduled. The web-interface Withdrawal tab displays all withdrawals regardless of their status (pending, cancelled, rejected, or completed).
+         *     **Preconditions & errors**
+         *
+         *     - **Address:** the destination must already be in the address book (`private/add_to_address_book`) and past its security delay. Otherwise the request fails with `-32602` (`address not from address book`, `address is not usable yet`, or — legacy wallet type — `address is awaiting admin confirmation`).
+         *     - **Settlement:** while a settlement or delivery of the withdrawn currency is running, the request fails with error `10041` (`settlement_in_progress`). Retry after the settlement has finished.
+         *     - **Other errors:** `10009` (`not_enough_funds`), `13022` (`withdrawals_disabled`), and `13028` (`temporarily_unavailable`) with a `reason` such as `withdrawal_limit` (the error data also carries the current `value` and `limit`). Legacy wallet type additionally returns `10052` (`withdrawal_address_risk_is_too_high`), `10053` (`withdrawal_address_info_required`) and `11098` (`account_locked`); Coinbase wallet type reports a locked account as `13028` with `reason` `account_locked`, and an unsupported currency as `-32602`.
+         *     - **Legacy wallet type — confirmation:** a withdrawal to an address that is not trusted is created in state `unconfirmed` and must be confirmed through the link sent by email (to both the primary and the secondary security email when a secondary email is configured). A withdrawal to a trusted address needs no email confirmation.
+         *     - **Legacy wallet type — idempotency:** when `nonce` is supplied and a withdrawal with the same nonce already exists, that withdrawal is returned instead of creating a new one. The amount, currency and address of the repeated request are not compared with the original.
          *
          *     **Coinbase wallet type**
          *
          *     For Coinbase wallet type accounts the method supports network selection and CTN (Coinbase Transfer Network) counterparties, and behaves differently:
          *
-         *     - Required parameters are `currency` (any portfolio currency) and `amount`, plus one of `address` or `id` (the address book entry identifier returned by `private/get_address_book`).
-         *     - When `address` is an on-chain address, pass `network` (and `tag` when applicable) to identify the address book entry. For a CTN withdrawal, pass the CTN counterparty identifier of the entry as `address`.
-         *     - `priority` and `nonce` are not supported. Use `private/coinbase/estimate_withdrawal_fee` to estimate the network fee.
-         *     - Subaccounts can withdraw only when enabled by the main account via `private/set_coinbase_subaccount_withdrawals_allowed`.
+         *     - Required parameters are `currency` (a portfolio currency that is currently supported and enabled for Coinbase withdrawals) and `amount`, plus at least one of `address` or `id` (the address book entry identifier returned by `private/get_address_book`). If both are given, `id` takes precedence and `address`, `network` and `tag` are ignored.
+         *     - When `address` is an on-chain address, `network` and `tag` are used only to select among address book entries that share the same address: `network` is required when the address exists on more than one network, and `tag` when it exists with more than one tag. If `tag` is omitted, the entry without a tag is preferred, but a single tagged entry is still selected. If no entry matches, the request fails with `13020` (`not_found`); if several still match, with `-32602` (`ambiguous address book entry`). For a CTN withdrawal, pass the CTN counterparty identifier of the entry as `address`.
+         *     - The address book entry must not be waiting for its security delay (`-32602`, `address is not usable yet`). A CTN withdrawal from an account that is not a legal-entity account fails with `13021` (`forbidden`, `ctn_withdrawal_requires_le_account`).
+         *     - `priority` and `nonce` are ignored. Use `private/coinbase/estimate_withdrawal_fee` to estimate the network fee.
+         *     - Subaccounts can withdraw only when enabled by the main account via `private/set_coinbase_subaccount_withdrawals_allowed`; otherwise the request fails with `13021` (`forbidden`). The `mainaccount` scope is not required.
          *     - The response is a Coinbase withdrawal object instead of the legacy withdrawal object. Its `state` is one of `prepared`, `awaiting_second_email`, `unconfirmed`, `completed` or `cancelled`; withdrawals to an address that is not trusted start as `prepared` and require email confirmation, in which case `transfer_idem` is absent until the withdrawal is submitted to the custodian. Fields that are not set are omitted from the response.
          *
          *     **📖 Related Article:** [Managing Withdrawals](https://docs.deribit.com/articles/managing-withdrawals-api)
          *
-         *     **Scope:** `wallet:read_write` and mainaccount
+         *     **Scope:** Legacy wallet type: `wallet:read_write` and mainaccount. Coinbase wallet type: `wallet:read_write`
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fprivate%2Fwithdraw)
          */
@@ -10544,7 +10784,7 @@ export interface paths {
                     currency: components["schemas"]["currency"];
                     /** @description Address in currency format, it must be in address book. **Required for legacy wallet type.** **Coinbase wallet type:** required when `id` is not provided — the on-chain address (use `network` and `tag` to disambiguate entries sharing the same address) or the CTN counterparty identifier of an existing address book entry. */
                     address?: components["schemas"]["currency_address"];
-                    /** @description Amount of funds to be withdrawn */
+                    /** @description Amount of funds to be withdrawn. Must be greater than `0`. The amount must not have more decimal places than the currency allows for withdrawals: excess precision is rejected with `-32602` (`too big precision`), not rounded. For legacy wallet type accounts, an amount below the minimum withdrawal amount of the currency is rejected with `-32602` (`value too small - min <amount>`). */
                     amount: number;
                     /** @description Blockchain network resource name (e.g. networks/ethereum-mainnet), for Coinbase wallet types. Available networks are returned by public/get_currencies in coinbase_networks. Requiredness depends on the operation. When resolving an existing address-book entry, it is optional if the entry resolves uniquely; it disambiguates an address present on multiple networks. */
                     network?: string;
@@ -10552,7 +10792,7 @@ export interface paths {
                     tag?: string;
                     /** @description Unique identifier (UUID7) of the address book entry, as returned in the `id` field of `private/get_address_book` results. **Coinbase wallet type only.** Can be used instead of `address` (with `network` and `tag`) to identify the entry. */
                     id?: string;
-                    /** @description Withdrawal priority, default: `high`. Note: fee priority levels are only configured for BTC; other currencies default to standard ratio 1.0. */
+                    /** @description Withdrawal priority, default: `high`. For currencies without configured priority tiers, all priorities use the standard fee multiplier (`1.0`). **Legacy wallet type only** — ignored for Coinbase wallet type accounts. */
                     priority?: "insane" | "extreme_high" | "very_high" | "high" | "normal" | "mid" | "low" | "very_low";
                     /** @description Optional idempotency nonce. If provided, subsequent requests with the same nonce will return the previously created transaction instead of creating a new one. Must be 8-128 characters. The nonce is persisted on the resulting transaction and returned in the response. */
                     nonce?: components["schemas"]["nonce"];
@@ -10595,7 +10835,22 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Cancels a pending withdrawal request. This method allows you to cancel a withdrawal that has not yet been processed. Once a withdrawal is processed, it cannot be cancelled.
+         * @description Cancels a withdrawal request that has not yet been sent to the network. Once a withdrawal has been processed, it cannot be cancelled.
+         *
+         *     **Legacy wallet type**
+         *
+         *     - `id` is the positive integer id of the withdrawal.
+         *     - A withdrawal can be cancelled in the states `unconfirmed` and `confirmed` (the account owner can also cancel a withdrawal in the state `waiting_for_admin`, i.e. waiting for admin approval); the withdrawn amount is returned to the account balance if it had already been reserved.
+         *     - Cancelling an already cancelled withdrawal succeeds and returns the cancelled withdrawal again.
+         *     - A withdrawal in any other state (for example `completed`, `rejected` or `interrupted`) cannot be cancelled and the request fails with `11050` (`bad_request`, `Invalid state for withdrawal cancellation`).
+         *
+         *     **Coinbase wallet type**
+         *
+         *     - `id` is the string (UUID7) id of the Coinbase withdrawal, as returned by `private/withdraw` or `private/get_withdrawals`; a numeric id is rejected with `-32602`.
+         *     - Only withdrawals in the states `prepared` and `awaiting_second_email` (waiting for email confirmation) can be cancelled. Any other state, including `cancelled`, fails with `11050` (`bad_request`, `Invalid state for withdrawal cancellation`).
+         *     - The response is a Coinbase withdrawal object instead of the legacy withdrawal object.
+         *
+         *     If no withdrawal with the given `id` exists for the account, the request fails with `13020` (`not_found`).
          *
          *     **📖 Related Article:** [Managing Withdrawals](https://docs.deribit.com/articles/managing-withdrawals-api)
          *
@@ -10612,8 +10867,8 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description The withdrawal id */
-                    id: number;
+                    /** @description The withdrawal id: the integer `id` of a legacy withdrawal (must be positive), or the string (UUID7) `id` of a Coinbase withdrawal for Coinbase wallet type accounts. */
+                    id: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -10653,7 +10908,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieve the latest user withdrawals. Returns a list of withdrawal requests with their status, amounts, addresses, and other relevant details.
+         * @description Retrieve the latest user withdrawals. Returns a list of withdrawal requests with their status, amounts, addresses, and other relevant details, together with the total number of withdrawals available in `count`.
+         *
+         *     `currency` is required. Legacy wallet type accounts can request wallet currencies only; Coinbase wallet type accounts can request any portfolio currency.
+         *
+         *     **Coinbase wallet type**
+         *
+         *     The list contains the Coinbase withdrawals of the account (objects with a string `id`, as returned by `private/withdraw`) first, followed by the historical legacy withdrawals (objects with an integer `id`). `count` is the total of both groups, and `offset` and `count` apply to this combined sequence. Items are ordered newest first within each group, but the two groups are not merged by timestamp. Fields that are not set are omitted from Coinbase withdrawal objects.
          *
          *     **📖 Related Article:** [Managing Withdrawals](https://docs.deribit.com/articles/managing-withdrawals-api)
          *
@@ -10670,9 +10931,9 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description Number of requested items, default - `10`, maximum - `1000` */
+                    /** @description Number of requested items, default - `10`. Must be a positive integer. */
                     count?: number;
-                    /** @description The offset for pagination, default - `0` */
+                    /** @description The offset for pagination, default - `0`. Must not be negative. */
                     offset?: number;
                 };
                 header?: never;
@@ -10713,7 +10974,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieves the address book entries of the given type. Returns all saved addresses that can be used for withdrawals, along with their labels and beneficiary information if available.
+         * @description Retrieves the address book entries of the given type. Returns all saved addresses of that type (for example addresses that can be used for withdrawals), along with their labels and beneficiary information if available.
+         *
+         *     `status` is `waiting` while a newly added address is still in its security delay and cannot be used yet. `waiting_timestamp` is the time it becomes usable, in milliseconds since the Unix epoch. The field is `null` for Coinbase deposit addresses and omitted for other entries that are not waiting.
          *
          *     **Coinbase wallet type**
          *
@@ -10729,7 +10992,7 @@ export interface paths {
             parameters: {
                 query: {
                     /** @description The currency symbol. Legacy wallet type: wallet currencies only. Coinbase wallet type: any portfolio currency or `"all"`. */
-                    currency: components["schemas"]["currency"];
+                    currency: components["schemas"]["currency"] | "all";
                     /** @description Address book type. Legacy wallet type: `withdrawal`, `transfer` or `deposit_source`. Coinbase wallet type: `withdrawal`, `transfer` or `deposit`. */
                     type: components["schemas"]["address_book_type_with_deposit"];
                 };
@@ -10773,6 +11036,14 @@ export interface paths {
         /**
          * @description Adds a new address to the address book. The address book allows you to store addresses for withdrawals, along with beneficiary information for compliance purposes.
          *
+         *     A newly added `withdrawal` or `transfer` address is not usable immediately: it has `status` `waiting` until `waiting_timestamp`, and `private/withdraw` and `private/submit_transfer_to_user` reject it with `-32602` (`address is not usable yet`) in the meantime.
+         *
+         *     **Legacy wallet type**
+         *
+         *     - `currency`, `type`, `address` and `label` are required. Only the main account can add `withdrawal` and `transfer` addresses; a subaccount can add only `deposit_source` entries. Otherwise the request fails with `12100` (`transfer_not_allowed`).
+         *     - For XRP, an X-address that does not include a destination tag is rejected with `-32602` (`tag required`).
+         *     - Errors: `-32602` (`Address already exists`, or invalid beneficiary information) and `13021` (`forbidden`) when the platform requires consent to share the data with 3rd parties and `agreed` is not `true`, when account verification is required and the account is not verified, or — for `transfer` addresses — when transfers to other users are not enabled for the account.
+         *
          *     **Coinbase wallet type**
          *
          *     For Coinbase wallet type accounts the method supports network selection and CTN (Coinbase Transfer Network) counterparties, and behaves differently:
@@ -10781,6 +11052,8 @@ export interface paths {
          *       - `address` together with `currency` and `network` (optional `tag`) — an on-chain address on the selected network, or
          *       - `counterparty_id` — a CTN counterparty; `currency` is then omitted and the entry applies to all currencies.
          *     - `type` accepts only `withdrawal` and `transfer`.
+         *     - If `counterparty_id` is supplied, it takes precedence and `address`, `currency`, `network` and `tag` are ignored. An empty `tag` is treated as no tag.
+         *     - An entry that already exists is rejected with `-32602` (`Address already exists`). An on-chain address that fails validation is rejected with `-32602` (`invalid_address`); when validation is temporarily not possible the request fails with `13028` (`temporarily_unavailable`, `reason` `address_validation_unavailable`).
          *     - Travel rule data is provided with the fields `name`, `country`, `address`, `financial_institution`, `account`, `account_location`, `entity_type` (`organization` or `individual`), `wallet_type` (`exchange` or `self_hosted`) and `is_self` instead of the legacy `beneficiary_*`, `agreed` and `personal` fields.
          *     - `extra_currencies` is not supported.
          *     - The response contains a Coinbase address book entry object, including the entry `id` which can be used instead of `address` in the other address book methods.
@@ -10806,7 +11079,7 @@ export interface paths {
                     tag?: string;
                     /** @description Identifier of a Coinbase Transfer Network (CTN) counterparty. **Coinbase wallet type only.** Used instead of `address` and `network`; entries created with `counterparty_id` apply to all currencies, so `currency` is omitted. */
                     counterparty_id?: string;
-                    /** @description Label of the address book entry */
+                    /** @description Label of the address book entry, maximum 50 bytes (longer values are rejected with `-32602`, `too long`) */
                     label: components["schemas"]["address_label"];
                     /** @description Name of beneficiary VASP. **Legacy wallet type only.** */
                     beneficiary_vasp_name?: components["schemas"]["beneficiary_vasp_name"];
@@ -10885,9 +11158,13 @@ export interface paths {
         /**
          * @description Removes an entry from the address book. This method allows you to delete a saved address that is no longer needed.
          *
+         *     **Legacy wallet type**
+         *
+         *     Only the main account can remove addresses; a subaccount receives `12100` (`transfer_not_allowed`). `address` is required.
+         *
          *     **Coinbase wallet type**
          *
-         *     For Coinbase wallet type accounts the required parameters are `currency` (portfolio currencies or `"all"`) and `type`, plus one of `address` or `id` (the entry identifier returned by `private/get_address_book`). Use `network` and `tag` together with `address` to disambiguate entries sharing the same address.
+         *     For Coinbase wallet type accounts the required parameters are `currency` (portfolio currencies or `"all"`) and `type`, plus one of `address` or `id` (the entry identifier returned by `private/get_address_book`). Use `network` and `tag` together with `address` to disambiguate entries sharing the same address. If both `id` and `address` are supplied, `id` takes precedence. If no entry matches, the request fails with `13020` (`not_found`).
          *
          *     **📖 Related Article:** [Managing Withdrawals](https://docs.deribit.com/articles/managing-withdrawals-api)
          *
@@ -10899,7 +11176,7 @@ export interface paths {
             parameters: {
                 query: {
                     /** @description The currency symbol. Legacy wallet type: wallet currencies only. Coinbase wallet type: any portfolio currency or `"all"`. */
-                    currency: components["schemas"]["currency"];
+                    currency: components["schemas"]["currency"] | "all";
                     /** @description Address book type */
                     type: components["schemas"]["address_book_type_without_deposit_source"];
                     /** @description Address in currency format, it must be in address book. **Required for legacy wallet type.** **Coinbase wallet type:** required when `id` is not provided; use `network` and `tag` to disambiguate entries sharing the same address. */
@@ -10951,13 +11228,20 @@ export interface paths {
         /**
          * @description Updates beneficiary information for an address in the address book. This method allows you to add or modify beneficiary details required for compliance purposes when making withdrawals to certain addresses.
          *
+         *     **Legacy wallet type**
+         *
+         *     - `address` and `label` are required in addition to `currency` and `type`; `label` is replaced by the supplied value.
+         *     - Only the main account can update `withdrawal` and `transfer` addresses; a subaccount can update only `deposit_source` entries. Otherwise the request fails with `12100` (`transfer_not_allowed`).
+         *     - Errors: `-32602` (`Address not found`, or invalid beneficiary information) and `13021` (`forbidden`) when the platform requires consent to share the data with 3rd parties and `agreed` is not `true`, or when account verification is required and the account is not verified.
+         *
          *     **Coinbase wallet type**
          *
          *     For Coinbase wallet type accounts the method behaves differently:
          *
          *     - Required parameters are `currency` (portfolio currencies or `"all"`) and `type`, plus one of `address` or `id` (the entry identifier returned by `private/get_address_book`). Use `network` and `tag` together with `address` to disambiguate entries sharing the same address.
          *     - `type` accepts only `withdrawal` and `transfer`.
-         *     - `label` is optional.
+         *     - `label` is optional and is limited to 50 bytes (longer values are rejected with `-32602`, `too long`). Beneficiary data is changed only when at least one travel rule field is supplied.
+         *     - If both `id` and `address` are supplied, `id` takes precedence. `network` and `tag` select among entries that share the same address, as in `private/withdraw`; `network` is required when the address exists on several networks. No match fails with `13020` (`not_found`).
          *     - Travel rule data is provided with the fields `name`, `country`, `address`, `financial_institution`, `account`, `account_location`, `entity_type` (`organization` or `individual`), `wallet_type` (`exchange` or `self_hosted`) and `is_self` instead of the legacy `beneficiary_*`, `agreed` and `personal` fields.
          *     - The response contains the updated Coinbase address book entry object instead of `"ok"`.
          *
@@ -10971,7 +11255,7 @@ export interface paths {
             parameters: {
                 query: {
                     /** @description The currency symbol. Legacy wallet type: wallet currencies only. Coinbase wallet type: any portfolio currency or `"all"`. */
-                    currency: components["schemas"]["currency"];
+                    currency: components["schemas"]["currency"] | "all";
                     /** @description Address book type. Legacy wallet type: `withdrawal`, `transfer` or `deposit_source`. Coinbase wallet type: `withdrawal` or `transfer` only. */
                     type: components["schemas"]["address_book_type"];
                     /** @description Address in currency format, it must be in address book. **Required for legacy wallet type.** **Coinbase wallet type:** required when `id` is not provided; use `network` and `tag` to disambiguate entries sharing the same address. For Coinbase wallet type the same value is also stored as the beneficiary address travel rule field. */
@@ -11511,11 +11795,30 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Transfer funds from the main account to a subaccount.
+         * @description Transfer funds from the account that made the request to another account of the same main account: a subaccount, or the main account itself.
+         *
+         *     **Who can transfer where**
+         *
+         *     - Called with main account credentials, the source is the main account and `destination` can be any of its subaccounts.
+         *     - Called with subaccount credentials, the source is that subaccount and the only possible `destination` is its main account.
+         *     - Use `private/submit_transfer_between_subaccounts` to move funds between two subaccounts, or to choose a `source` other than the calling account.
+         *
+         *     **Constraints**
+         *
+         *     - `destination` must belong to the same main account as the calling account, must not be the calling account itself, and must not be a disabled subaccount. Otherwise the request fails with `12100` (`transfer_not_allowed`).
+         *     - Vault subaccounts can neither send nor receive transfers: the request fails with `14049` (`vault_subaccount_not_allowed`).
+         *     - If subaccount transfers are disabled for the account, the request fails with `13021` (`forbidden`).
+         *     - While a settlement of the transferred currency is running, the request fails with `10041` (`settlement_in_progress`).
+         *     - A `destination` that no longer exists (for example a removed subaccount) fails with `-32602` (`invalid_destination`).
+         *     - For accounts connected through the Coinbase retail gateway, only transfers between the main account and an isolated-margin subaccount are allowed; any other transfer fails with `12100` (`transfer_not_allowed`).
+         *     - While an isolated-margin subaccount is in a transitional state (setup pending, returning funds, stranded insurance or migrating), transfers to or from it fail with `13008` (`request_failed`, reason `isolated_margin_transitional`).
+         *     - Under heavy load the request can fail with `10047` (`matching_engine_queue_full`) or `10050` (`lock_time_exceeded`); retry later.
+         *     - Other errors: `10009` (`not_enough_funds`), `11098` (`account_locked`), and `-32602` for a non-positive amount or an amount with excess precision.
+         *     - The response contains `source`, the id of the account the funds were taken from.
          *
          *     **📖 Related Article:** [Managing Transfers](https://docs.deribit.com/articles/managing-transfers-api)
          *
-         *     **Scope:** `wallets:read_write`
+         *     **Scope:** `wallet:read_write`
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fprivate%2Fsubmit_transfer_to_subaccount)
          */
@@ -11528,9 +11831,9 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description Amount of funds to be transferred */
+                    /** @description Amount of funds to be transferred. Must be greater than `0`. The amount must not have more decimal places than the currency allows for transfers: excess precision is rejected with `-32602` (`too big precision`), not rounded. */
                     amount: number;
-                    /** @description Id of destination subaccount. Can be found in `My Account >> Subaccounts` tab */
+                    /** @description Id of the destination account: a subaccount of the same main account, or the main account itself. Can be found in `My Account >> Subaccounts` tab */
                     destination: number;
                 };
                 header?: never;
@@ -11573,9 +11876,26 @@ export interface paths {
         /**
          * @description Transfer funds between two subaccounts or between a subaccount and the main account.
          *
+         *     **Who can transfer where**
+         *
+         *     - Without `source`, the funds are taken from the account that made the request.
+         *     - With `source` set to another account, the request must carry the `mainaccount` scope, and `source` must belong to the same main account. `source` can be a subaccount or the main account itself.
+         *     - Called with main account credentials, `source` can be the main account or any of its subaccounts, and `destination` any other of those accounts.
+         *     - Called with subaccount credentials, the only possible transfer is from that subaccount to its main account.
+         *
+         *     **Constraints**
+         *
+         *     - `source` and `destination` must belong to the same main account, must differ from each other, and must not be disabled subaccounts. Otherwise the request fails with `12100` (`transfer_not_allowed`).
+         *     - Vault subaccounts can neither send nor receive transfers: the request fails with `14049` (`vault_subaccount_not_allowed`).
+         *     - If subaccount transfers are disabled for the account, the request fails with `13021` (`forbidden`).
+         *     - While a settlement of the transferred currency is running, the request fails with `10041` (`settlement_in_progress`).
+         *     - Other errors: `10009` (`not_enough_funds`), `11098` (`account_locked`), and `-32602` for a non-positive amount or an amount with excess precision.
+         *     - When `nonce` is supplied and a transfer from the same `source` with that nonce already exists, that transfer is returned instead of creating a new one. The amount, currency and destination of the repeated request are not compared with the original.
+         *     - The response contains `source`, the id of the account the funds were taken from.
+         *
          *     **📖 Related Article:** [Managing Transfers](https://docs.deribit.com/articles/managing-transfers-api)
          *
-         *     **Scope:** `wallets:read_write`
+         *     **Scope:** `wallet:read_write`; `mainaccount` when `source` is a different account than the caller
          *
          *     [Try in API console](https://test.deribit.com/api_console?method=%2Fprivate%2Fsubmit_transfer_between_subaccounts)
          */
@@ -11588,11 +11908,11 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description Amount of funds to be transferred */
+                    /** @description Amount of funds to be transferred. Must be greater than `0`. The amount must not have more decimal places than the currency allows for transfers: excess precision is rejected with `-32602` (`too big precision`), not rounded. */
                     amount: number;
-                    /** @description Id of destination subaccount. Can be found in `My Account >> Subaccounts` tab */
+                    /** @description Id of the destination account: a subaccount of the same main account, or the main account itself. Can be found in `My Account >> Subaccounts` tab */
                     destination: number;
-                    /** @description Source account id, defaulting to the caller. With main-account authorization, either the main account or one of its subaccounts may be the source; a subaccount caller can transfer only from itself to its main account. */
+                    /** @description Id of the source account: a subaccount of the same main account, or the main account itself. Can be found in `My Account >> Subaccounts` tab. By default, it is the Id of the account which made the request. If a different source is specified, the request must carry the `mainaccount` scope. */
                     source?: number;
                     /** @description Optional idempotency nonce. If provided, subsequent requests with the same nonce will return the previously created transaction instead of creating a new one. Must be 8-128 characters. The nonce is persisted on the resulting transaction and returned in the response. */
                     nonce?: components["schemas"]["nonce"];
@@ -11637,6 +11957,22 @@ export interface paths {
         /**
          * @description Transfer funds to another user. This method allows you to send funds from your main account to another Deribit user's account. The transfer is processed internally and does not require blockchain transactions.
          *
+         *     The destination must be an address of type `transfer` in your address book (see `private/add_to_address_book`) whose security delay has passed; any other value fails with `-32602` (`address not from address book` or `address is not usable yet`).
+         *
+         *     **Confirmation**
+         *
+         *     - If the destination address is trusted, the transfer is created in state `confirmed` (or `waiting_for_admin` when it needs manual approval).
+         *     - Otherwise the transfer is created in state `prepared` and a confirmation link is sent by email. It is executed once confirmed and can be cancelled before that with `private/cancel_transfer_by_id`.
+         *
+         *     **Constraints**
+         *
+         *     - Only the main account can transfer to another user; calling with a subaccount fails with `12100` (`transfer_not_allowed`). The same error is returned when transfers to other users are not enabled for the account or the currency.
+         *     - While a settlement of the transferred currency is running, the request fails with `10041` (`settlement_in_progress`).
+         *     - For a transfer that the backend classifies as a withdrawal, the request fails with `13022` (`withdrawals_disabled`) if withdrawals are disabled for the sending account.
+         *     - A `destination` that does not resolve to a valid recipient fails with `-32602` (`invalid_destination`).
+         *     - Under heavy load the request can fail with `10047` (`matching_engine_queue_full`) or `10050` (`lock_time_exceeded`); retry later.
+         *     - Other errors: `10009` (`not_enough_funds`), `11098` (`account_locked`), `13028` (`temporarily_unavailable`, `reason` `transfer_limit`), and `-32602` for a non-positive amount or an amount with excess precision.
+         *
          *     **📖 Related Article:** [Managing Transfers](https://docs.deribit.com/articles/managing-transfers-api)
          *
          *     **Scope:** `wallet:read_write` and mainaccount
@@ -11652,9 +11988,9 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description Amount of funds to be transferred */
+                    /** @description Amount of funds to be transferred. Must be greater than `0`. The amount must not have more decimal places than the currency allows for transfers: excess precision is rejected with `-32602` (`too big precision`), not rounded. */
                     amount: number;
-                    /** @description Destination wallet's address taken from address book */
+                    /** @description Destination wallet's address taken from the address book (type `transfer`) */
                     destination: string;
                 };
                 header?: never;
@@ -11695,7 +12031,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Retrieve the user's transfers list. Returns a list of internal transfers between accounts, subaccounts, or to other users, including their status, amounts, and other relevant details.
+         * @description Retrieve the user's transfers list. Returns a list of internal transfers between accounts, subaccounts, or to other users, including their status, amounts, and other relevant details, together with the total number of transfers available in `count`.
+         *
+         *     `currency` is required and must be a portfolio currency. Items are ordered newest first. For each transfer `direction` is `payment` when the account sent the funds and `income` when it received them.
          *
          *     **📖 Related Article:** [Managing Transfers](https://docs.deribit.com/articles/managing-transfers-api)
          *
@@ -11712,9 +12050,9 @@ export interface paths {
                      *     **📖 Related Article:** [Using the currency Parameter](https://docs.deribit.com/articles/currency-parameter)
                      */
                     currency: components["schemas"]["currency"];
-                    /** @description Number of requested items, default - `10`, maximum - `1000` */
+                    /** @description Number of requested items, default - `10`. Must be a positive integer. */
                     count?: number;
-                    /** @description The offset for pagination, default - `0` */
+                    /** @description The offset for pagination, default - `0`. Must not be negative. */
                     offset?: number;
                 };
                 header?: never;
@@ -11755,7 +12093,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Cancel a pending transfer by its ID. This method allows you to cancel a transfer that has not yet been processed. Once a transfer is processed, it cannot be cancelled.
+         * @description Cancel a pending transfer by its ID. Only a transfer in state `prepared` (waiting for email confirmation) that was created by the calling account can be cancelled. A transfer in any other state, including one that is already `cancelled` or `confirmed`, cannot be cancelled: the request fails with `13009` (`unauthorized`).
+         *
+         *     If no transfer with the given `id` exists for the account, the request fails with `13020` (`not_found`).
+         *
+         *     When a wallet security key is enabled on the account, the method validates it: without `authorization_data` the call returns a security key challenge to be signed and repeated.
          *
          *     **📖 Related Article:** [Managing Transfers](https://docs.deribit.com/articles/managing-transfers-api)
          *
@@ -11923,12 +12265,6 @@ export interface components {
             /** @description API key 'client id' used to reserve/release funds in custody platform, requires scope 'custody:read_write' */
             client_id?: string;
             external_id?: components["schemas"]["external_id"];
-            /** @description Address that is used for withdrawals */
-            withdrawal_address?: string;
-            /** @description UNIX timestamp after when new withdrawal address will be used for withdrawals */
-            withdrawal_address_change?: number;
-            /** @description New withdrawal address that will be used after 'withdrawal_address_change' */
-            pending_withdrawal_addres?: string;
             /** @description Address that can be used for deposits */
             deposit_address?: string;
         };
@@ -11993,10 +12329,10 @@ export interface components {
             open_interest?: number;
             creation_timestamp: components["schemas"]["timestamp"];
             /**
-             * @description Optional (only for derivatives). Estimated delivery price for the market.
+             * @description Estimated delivery price for the market, or `null` when not applicable (for example on spot instruments).
              * @example 11628.81
              */
-            estimated_delivery_price?: number;
+            estimated_delivery_price?: number | null;
             /** @description Volume in USD */
             volume_usd?: number;
             volume_realtime_usd?: components["schemas"]["volume_realtime_usd"];
@@ -12043,7 +12379,11 @@ export interface components {
             direction: components["schemas"]["position_direction"];
             /** @description Current mark price for position's instrument */
             mark_price: number;
-            /** @description Delta parameter */
+            /**
+             * @description Position delta expressed in the instrument's base currency
+             *     (e.g., BTC for BTC instruments or AVAX for AVAX_USDC instruments).
+             *     This applies to both inverse and linear instruments.
+             */
             delta: number;
             /** @description Only for options, Gamma parameter */
             gamma?: number;
@@ -12437,6 +12777,21 @@ export interface components {
             /** @description List of IP addresses whitelisted for a selected key */
             ip_whitelist?: unknown[];
         };
+        listed_api_key: {
+            id: components["schemas"]["key_id"];
+            timestamp: components["schemas"]["timestamp"];
+            client_id: components["schemas"]["client_id"];
+            client_secret?: components["schemas"]["client_secret"];
+            public_key?: components["schemas"]["public_key"];
+            /** @description Maximum access scope of the key, as a space-separated string. */
+            max_scope: string;
+            enabled?: components["schemas"]["api_key_enabled"];
+            default: components["schemas"]["api_key_default"];
+            name?: components["schemas"]["api_key_name"];
+            enabled_features?: components["schemas"]["api_key_features"];
+            /** @description List of IP addresses or ranges allowed to use the key. */
+            ip_whitelist?: string[];
+        };
         access_log: {
             id: components["schemas"]["id"];
             /** @description IP address of source that generated action */
@@ -12605,69 +12960,69 @@ export interface components {
              */
             source?: string;
         };
-        settlement: {
+        user_settlement: {
             /**
-             * @description funding (in base currency ; settlement for perpetual product only)
+             * @description Funding paid or received by the user in the settlement session (in settlement currency). Present only on `settlement` records of perpetual instruments.
              * @example -0.000002511
              */
-            funding: number;
+            funding?: number;
             /**
-             * @description funded amount (bankruptcy only)
+             * @description funded amount (historical `bankruptcy` records only; no longer produced)
              * @example 0
              */
             funded?: number;
             /**
-             * @description underlying index price at time of event (in quote currency; settlement and delivery only)
+             * @description Underlying index price at the time of the event (in quote currency). For `delivery` and `exercise`, the delivery price. Settlement, delivery and exercise only.
              * @example 11008.37
              */
             index_price: number;
             /**
-             * @description instrument name (settlement and delivery only)
+             * @description Instrument name (settlement, delivery and exercise only)
              * @example BTC-30MAR18
              */
             instrument_name: string;
             /**
-             * @description mark price for at the settlement time (in quote currency; settlement and delivery only)
+             * @description Mark price at the settlement time (in quote currency). For `delivery` and `exercise`, the price at which the position was closed. Settlement, delivery and exercise only.
              * @example 11000
              */
             mark_price?: number;
             /**
-             * @description position size (in quote currency; settlement and delivery only)
+             * @description The user's position size in the instrument at the time of the event. For futures, in quote currency; for options, in contracts. Negative for short positions. Settlement, delivery and exercise only.
              * @example 1000
              */
             position: number;
             /**
-             * @description Platform-wide aggregate realized profit and loss for this settlement event, in base currency. This is the sum of the realized P&L of every position holder at the settlement or delivery price — it is **not** a per-account value. Present for `settlement` and `delivery` types only.
-             * @example 0
+             * @description The user's profit and loss in this instrument from this event, in the instrument's settlement currency. For `settlement`, the P&L from the change in mark price since the previous settlement (or since the position was opened, if later); funding is reported separately in `funding`. For `delivery` and `exercise`, the P&L from closing the position at the delivery price. Settlement, delivery and exercise only.
+             * @example -0.001783937
              */
             profit_loss?: number;
             /**
-             * @description value of session bankruptcy (in base currency; bankruptcy only)
+             * @description value of session bankruptcy (in base currency; historical `bankruptcy` records only; no longer produced)
              * @example 0.001160788
              */
             session_bankruptcy?: number;
             /**
-             * @description Platform-wide aggregate total session profit and loss for this settlement event, in base currency. This is the sum of each position holder's session P&L (combining realized and unrealized components) across all users who held positions in the instrument — it is **not** a per-account value.
-             * @example 0.001160788
+             * @description Platform-wide value, **not** the user's P&L: the total profit of all accounts that ended the settlement session with a net profit, in settlement currency. Each account's P&L is netted across all instruments settled in the session, and accounts with a net loss are excluded. The same value is returned on every record from the same session. The user's own result is in `profit_loss`.
+             * @example 4587.697221535
              */
             session_profit_loss: number;
             /**
-             * @description total amount of paid taxes/fees (in base currency; bankruptcy only)
+             * @description total amount of paid taxes/fees (in base currency; historical `bankruptcy` records only; no longer produced)
              * @example -0.001160788
              */
             session_tax?: number;
             /**
-             * @description rate of paid taxes/fees (in base currency; bankruptcy only)
+             * @description rate of paid taxes/fees (in base currency; historical `bankruptcy` records only; no longer produced)
              * @example 0.000103333
              */
             session_tax_rate?: number;
             /**
-             * @description the amount of the socialized losses (in base currency; bankruptcy only)
+             * @description the amount of the socialized losses (in base currency; historical `bankruptcy` records only; no longer produced)
              * @example -0.001160788
              */
             socialized?: number;
             timestamp: components["schemas"]["timestamp"];
-            type: components["schemas"]["settlement_type"];
+            type: components["schemas"]["settlement_event_type"];
         };
         public_trade: {
             trade_id: components["schemas"]["trade_id"];
@@ -12945,7 +13300,7 @@ export interface components {
              * @example 0.0001
              */
             tick_size: number;
-            tick_size_steps?: components["schemas"]["tick_size_step"];
+            tick_size_steps?: components["schemas"]["tick_size_step"][];
             /** @description The time when the instrument will expire (milliseconds since the UNIX epoch). Present for perpetuals as well (a far-future timestamp); do not treat a non-zero value as proof the instrument is dated. */
             expiration_timestamp: number;
             /** @description The strike value (only for options). */
@@ -13249,14 +13604,14 @@ export interface components {
             block_rfq_id?: number;
             /** @description The IP address from which the trade was initiated */
             ip?: string;
-            /** @description Starbase match id for `trade` entries executed in Starbase. Omitted on spot trades and on Thunder-only trades. */
+            /** @description Starbase match ID. In the JSON-RPC API, included on non-spot transaction log entries processed in Starbase when available. */
             starbase_match_id?: number;
             /**
              * @description Raw Starbase order id for `trade` entries associated with orders placed in Starbase. Omitted on spot trades and when the order was not placed in Starbase.
              * @example 103148386170
              */
             starbase_order_id?: number;
-            /** @description Starbase causal timestamp for `trade` entries executed in Starbase. Omitted on spot trades and on Thunder-only trades. */
+            /** @description Starbase causal timestamp. In the JSON-RPC API, included on non-spot transaction log entries executed in Starbase when available. */
             starbase_timestamp?: components["schemas"]["starbase_timestamp"];
             session_rpl?: components["schemas"]["rpl"];
             session_upl?: components["schemas"]["upl"];
@@ -13741,19 +14096,6 @@ export interface components {
                 locked_indices?: string[];
             };
         };
-        PublicSettlementResponse: {
-            /**
-             * @description The JSON-RPC version (2.0)
-             * @enum {string}
-             */
-            jsonrpc: "2.0";
-            /** @description The id that was sent in the request */
-            id?: number;
-            result: {
-                continuation: components["schemas"]["continuation"];
-                settlements: components["schemas"]["settlement"][];
-            };
-        };
         PublicGetAnnouncementsResponse: {
             /**
              * @description The JSON-RPC version (2.0)
@@ -14062,6 +14404,11 @@ export interface components {
              */
             result: {
                 order?: components["schemas"]["order"];
+                /**
+                 * @description For spot orders routed to Coinbase Exchange, fills are reported asynchronously.
+                 *     `trades` can be empty (`[]`) in the initial response even if the order has filled.
+                 *     Subscribe to `user.trades.{instrument_name}.{interval}` to receive fills.
+                 */
                 trades: components["schemas"]["user_trade"][];
                 /** @description The two orders placed by an OCO request; returned instead of order. */
                 oco_orders?: components["schemas"]["order"][];
@@ -14118,21 +14465,32 @@ export interface components {
                 email: string;
                 /** @description New email address that has not yet been confirmed. This field is only included if `with_portfolio` == `true`. */
                 not_confirmed_email?: string;
-                /** @description Whether the Security Keys authentication is enabled */
+                /** @description Whether Security Keys authentication is enabled. Omitted from the main account entry when the caller lacks main account access */
                 security_keys_enabled?: boolean;
-                /** @description Names of assignments with Security Keys assigned */
-                security_keys_assignments?: unknown[];
+                /** @description Names of assignments with Security Keys assigned. Omitted from the main account entry when the caller lacks main account access */
+                security_keys_assignments?: string[];
                 /** @description System generated user nickname */
                 system_name: string;
-                /** @description When `true` - receive all notification emails on the main email */
+                /** @description Email-forwarding flag reported for the account. It does not reflect changes made with `private/toggle_notifications_from_subaccount`; see the known limitation there */
                 receive_notifications: boolean;
-                /** @description `true` when password for the subaccount has been configured */
-                is_password: boolean;
+                /** @description `true` when password for the subaccount has been configured. Omitted from the main account entry when the caller lacks main account access */
+                is_password?: boolean;
+                /** @description List of disabled trading products. Omitted from the main account entry when the caller lacks main account access */
+                disabled_trading_products?: string[];
+                /** @description Per trading product, whether it is enabled and can be overwritten for the account */
+                trading_products_details?: {
+                    product?: string;
+                    enabled?: boolean;
+                    overwriteable?: boolean;
+                    requires_consent?: boolean;
+                }[];
+                /** @description Number of referrals of the account. Only included if `with_portfolio` == `true`. */
+                referrals_count?: number;
                 /** @description Margin model */
                 margin_model?: string;
-                /** @description Informs whether login to the subaccount is enabled */
+                /** @description Informs whether login to the subaccount is enabled. Omitted from the main account entry when the caller lacks main account access */
                 login_enabled?: boolean;
-                /** @description Only if with_portfolio == true */
+                /** @description Present only when `with_portfolio` is true and the caller has portfolio access to this entry. Without main account access, omitted from the main account entry */
                 portfolio?: components["schemas"]["portfolio"];
             }[];
         };
@@ -14147,8 +14505,16 @@ export interface components {
             result: {
                 /** @description Account/Subaccount identifier */
                 uid: number;
-                positions: components["schemas"]["position"][];
-                open_orders?: components["schemas"]["order"][];
+                /** @description Open positions of the account in the requested currency (not aggregated with other accounts) */
+                positions: components["schemas"]["position_with_open_orders_margin"][];
+                /** @description Open orders of the account in the requested currency. Present only when `with_open_orders` = `true` */
+                open_orders?: (components["schemas"]["order"] & {
+                    /**
+                     * @description ID of the account (main or subaccount) that owns the order
+                     * @example 3
+                     */
+                    user_id?: number;
+                })[];
             }[];
         };
         PrivateCreateSubaccountResponse: {
@@ -14169,7 +14535,7 @@ export interface components {
                 login_enabled: boolean;
                 /** @description `true` when password for the subaccount has been configured */
                 is_password: boolean;
-                /** @description When `true` - receive all notification emails on the main email */
+                /** @description Email-forwarding flag reported for the account. It does not reflect changes made with `private/toggle_notifications_from_subaccount`; see the known limitation there */
                 receive_notifications: boolean;
                 /**
                  * @description System generated user nickname
@@ -14284,7 +14650,56 @@ export interface components {
             /** @description The id that was sent in the request */
             id?: number;
             result: {
-                data: components["schemas"]["deposit"][];
+                /** @description Deposits, newest first within each group. Legacy wallet type accounts receive legacy deposit objects. Coinbase wallet type accounts receive Coinbase deposit objects first, followed by their historical legacy deposit objects. */
+                data: (components["schemas"]["deposit"] | {
+                    /**
+                     * @description Unique identifier (UUID7) of the deposit
+                     * @example <DEPOSIT_ID>
+                     */
+                    uuid: string;
+                    currency: components["schemas"]["currency"];
+                    /**
+                     * @description Idempotency identifier of the transfer at the custodian
+                     * @example <CUSTODIAN_TRANSFER_ID>
+                     */
+                    transfer_idem?: string;
+                    /**
+                     * @description Deposit address that received the funds
+                     * @example <WALLET_ADDRESS>
+                     */
+                    address?: string;
+                    amount: components["schemas"]["currency_amount"];
+                    /**
+                     * @description State of the deposit
+                     * @enum {string}
+                     */
+                    state: "completed";
+                    /** @description Hash of the on-chain transaction */
+                    transaction_id?: string;
+                    /** @description Address the funds were sent from */
+                    source_address?: string;
+                    received_timestamp: components["schemas"]["timestamp"];
+                    updated_timestamp: components["schemas"]["timestamp"];
+                    /**
+                     * @description Compliance clearance state of the deposit, `success` or `pending`
+                     * @enum {string}
+                     */
+                    clearance_state?: "success" | "pending";
+                    /** @description Note attached to the deposit; empty string when not set */
+                    note: string;
+                    /**
+                     * @description Network resource name of the deposit (e.g. `"networks/ethereum-mainnet"`)
+                     * @example networks/ethereum-mainnet
+                     */
+                    network?: string;
+                    /**
+                     * @description Human-readable name of the network (e.g. `"Ethereum"`)
+                     * @example Ethereum
+                     */
+                    network_display_name?: string;
+                    /** @description Destination tag / memo of the deposit */
+                    destination_tag?: string;
+                })[];
                 count: components["schemas"]["result_count"];
             };
         };
@@ -14307,7 +14722,8 @@ export interface components {
             /** @description The id that was sent in the request */
             id?: number;
             result: {
-                data: components["schemas"]["withdrawal"][];
+                /** @description Withdrawals, newest first within each group. Legacy wallet type accounts receive legacy withdrawal objects. Coinbase wallet type accounts receive Coinbase withdrawal objects first, followed by their historical legacy withdrawal objects. */
+                data: (components["schemas"]["withdrawal"] | components["schemas"]["coinbase_withdrawal_result"])[];
                 count: components["schemas"]["result_count"];
             };
         };
@@ -14319,13 +14735,13 @@ export interface components {
             jsonrpc: "2.0";
             /** @description The id that was sent in the request */
             id?: number;
-            /** @description Object if address is created, null otherwise */
-            result: {
+            /** @description Deposit address object, or `null` when the account has no deposit address for the requested currency (and network, for Coinbase wallet type accounts) */
+            result: ({
                 creation_timestamp: components["schemas"]["timestamp"];
                 currency: components["schemas"]["currency"];
                 address: components["schemas"]["currency_address"];
                 type: components["schemas"]["wallet_address_type"];
-            } | components["schemas"]["coinbase_address_book_item"];
+            } | components["schemas"]["coinbase_address_book_item"]) | null;
         };
         PrivateGetCtnIdResponse: {
             /**
@@ -14510,6 +14926,11 @@ export interface components {
                  */
                 available_withdrawal_funds: number;
                 /**
+                 * @description Funds available for transfer to other subaccounts of the same main account. Returned only when it differs from `available_withdrawal_funds`, which happens when additional restrictions apply to external withdrawals only. Always ≥ `0`.
+                 * @example 2.5
+                 */
+                available_subaccount_transfer_funds?: number;
+                /**
                  * @description Collateral available against margin requirements. Under standard margin (SM): `equity - options_value` (cash balance plus futures session UPL and RPL). Under portfolio margin (PM): equal to `equity` on a segregated account, and `equity - outstanding_loan_amount` on a cross account. When cross collateral is enabled, this aggregated value is calculated by converting the sum of each cross collateral currency's value to the given currency, using each cross collateral currency's index.
                  * @example 2.25
                  */
@@ -14520,14 +14941,28 @@ export interface components {
                  */
                 balance: number;
                 /**
-                 * @description The account's balance reserved in active spot orders
+                 * @description Part of the balance reserved by open spot orders (the amount the orders would spend if filled). Excluded from `available_withdrawal_funds`.
                  * @example 0.3
                  */
                 spot_reserve?: number;
                 locked_balance?: components["schemas"]["locked_balance"];
                 additional_reserve?: components["schemas"]["additional_reserve"];
                 fee_balance?: components["schemas"]["fee_balance"];
-                /** @description Fee group indicates the level of fee discounts applied to an account. Use `extended`: `true` to view this field. If the field is missing, the account is not assigned to any fee group. **📖 Related Support Article:** [Automatically applied volume based fee discounts](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees#heading-11) */
+                /**
+                 * @description Name of the fee tier assigned to the account. This is how to check which fee tier applies to an account through the API.
+                 *
+                 *     - A preset tier (for example one of the automatically applied volume-based tiers) is returned by its name.
+                 *     - `Custom` means the account has individually configured fee rates that do not come from a preset tier.
+                 *
+                 *     **Requirements:** returned only when `extended` = `true`.
+                 *
+                 *     **When absent:** the account is on the default (standard) fee tier. The field is omitted together with `fees`; there is no explicit "Standard" value.
+                 *
+                 *     Subaccounts report the tier of their main account (or of the SMA manager for accounts linked to one). The rates of the tier are returned in `fees`.
+                 *
+                 *     **Related articles:** [Fees](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees#heading-11)
+                 * @example Custom
+                 */
                 fee_group?: string;
                 /**
                  * @description The selected currency
@@ -14538,7 +14973,7 @@ export interface components {
                 projected_delta_total: components["schemas"]["projected_delta_total"];
                 delta_total_map?: components["schemas"]["delta_total_map"];
                 /**
-                 * @description The deposit address for the account (if available)
+                 * @description The account's deposit address for the selected currency. Omitted when no deposit address has been generated for the account yet.
                  * @example 14diAAyXL5UzhPTCKC998ch2GV7DMb7yDi
                  */
                 deposit_address?: string;
@@ -14546,7 +14981,7 @@ export interface components {
                  * @description User email (available when parameter `extended` = `true`)
                  * @example support@deribit.com
                  */
-                email: string;
+                email?: string;
                 /**
                  * @description The account's equity in the selected currency: `balance + futures (session UPL + RPL) + options mark value` (plus any external/implied equity). Related: `margin_balance` excludes options mark value under standard margin.
                  * @example 2.6437733
@@ -14581,7 +15016,7 @@ export interface components {
                  * @description System generated user nickname (available when parameter `extended` = `true`)
                  * @example myname
                  */
-                system_name: string;
+                system_name?: string;
                 /**
                  * @description Sum of the deltas of all options positions. For inverse (coin-margined) options this is the Black-Scholes delta; for linear options it is the index-price-adjusted delta. Unlike account-level `delta_total`, the options mark value is not subtracted.
                  * @example 0
@@ -14622,15 +15057,15 @@ export interface components {
                  * @example 0
                  */
                 options_vega: number;
-                /** @description Map of options' gammas per index */
+                /** @description Sum of option position gammas per index. Keys are index names (for example `btc_usd`); only indexes with open options positions are included. */
                 options_gamma_map: {
                     [key: string]: number;
                 };
-                /** @description Map of options' thetas per index */
+                /** @description Sum of option position thetas per index. Keys are index names (for example `btc_usd`); only indexes with open options positions are included. */
                 options_theta_map: {
                     [key: string]: number;
                 };
-                /** @description Map of options' vegas per index */
+                /** @description Sum of option position vegas per index. Keys are index names (for example `btc_usd`); only indexes with open options positions are included. */
                 options_vega_map: {
                     [key: string]: number;
                 };
@@ -14638,7 +15073,7 @@ export interface components {
                  * @description Whether Security Key authentication is enabled (available when parameter `extended` = `true`)
                  * @example false
                  */
-                security_keys_enabled: boolean;
+                security_keys_enabled?: boolean;
                 /**
                  * @description Whether MMP is enabled (available when parameter `extended` = `true`)
                  * @example false
@@ -14652,12 +15087,12 @@ export interface components {
                  * @description Account name (given by user) (available when parameter `extended` = `true`)
                  * @example name
                  */
-                username: string;
+                username?: string;
                 /**
                  * @description Account type (available when parameter `extended` = `true`)
                  * @enum {string}
                  */
-                type: "main" | "subaccount";
+                type?: "main" | "subaccount";
                 /**
                  * @description Whether account is loginable using email and password (available when parameter `extended` = `true` and account is a subaccount)
                  * @example false
@@ -14667,22 +15102,23 @@ export interface components {
                  * @description Account id (available when parameter `extended` = `true`)
                  * @example 12354
                  */
-                id: number;
+                id?: number;
                 /**
-                 * @description `true` when portfolio margining is enabled for user
+                 * @description `true` when the account uses a portfolio margin model (`segregated_pm` or `cross_pm`), `false` for standard margin.
                  * @example true
                  */
                 portfolio_margining_enabled?: boolean;
                 /**
-                 * @description When `true` cross collateral is enabled for user
+                 * @description `true` when the account uses a cross collateral margin model (`cross_sm` or `cross_pm`), where all cross collateral currencies are margined together. The `total_*_usd` fields are returned only in this case.
                  * @example true
                  */
                 cross_collateral_enabled?: boolean;
                 /**
-                 * @description Name of user's currently enabled margin model
+                 * @description Margin model currently enabled for the account: `segregated_sm` (segregated standard margin), `segregated_pm` (segregated portfolio margin), `cross_sm` (cross collateral standard margin) or `cross_pm` (cross collateral portfolio margin).
                  * @example segregated_sm
+                 * @enum {string}
                  */
-                margin_model?: string;
+                margin_model?: "segregated_sm" | "segregated_pm" | "cross_sm" | "cross_pm";
                 /**
                  * @description Optional (only for users using cross margin). The account's total equity in all cross collateral currencies, expressed in USD
                  * @example 2.6437733
@@ -14714,21 +15150,24 @@ export interface components {
                  */
                 interuser_transfers_enabled?: boolean;
                 /**
-                 * @description Optional identifier of the referrer (of the affiliation program, and available when parameter `extended` = `true`), which link was used by this account at registration. It coincides with suffix of the affiliation link path after `/reg-`
+                 * @description Identifier of the affiliate whose referral link was used to register this account, or `null` when the account was not referred. It equals the suffix of the referral link after `?reg=` (available when parameter `extended` = `true`).
                  * @example 517.6035
                  */
-                referrer_id?: string;
+                referrer_id?: string | null;
                 limits?: components["schemas"]["api_limits"];
                 /**
                  * @description Time at which the account was created (milliseconds since the Unix epoch; available when parameter `extended` = `true`)
                  * @example 1542100802842
                  */
                 creation_timestamp?: number;
-                /** @description Optional field returned with value `true` when user has non block chain equity */
+                /** @description Returned with value `true` only when part of the account's equity is not held on chain at Deribit (for example off-exchange or credit-based equity, or a pending loan in the selected currency). Omitted otherwise. */
                 has_non_block_chain_equity?: boolean;
-                /** @description Self trading rejection behavior - `reject_taker` or `cancel_maker` (available when parameter `extended` = `true`) */
-                self_trading_reject_mode?: string;
-                /** @description `true` if self trading rejection behavior is applied to trades between subaccounts (available when parameter `extended` = `true`) */
+                /**
+                 * @description Self-trade prevention behavior: `reject_taker` rejects the incoming (taker) order, `cancel_maker` cancels the resting (maker) order. Returned only when self-trade prevention is configured for the account (available when parameter `extended` = `true`).
+                 * @enum {string}
+                 */
+                self_trading_reject_mode?: "reject_taker" | "cancel_maker";
+                /** @description `true` if self-trade prevention also applies to trades between the main account and its subaccounts. Returned only when self-trade prevention is configured (available when parameter `extended` = `true`). */
                 self_trading_extended_to_subaccounts?: boolean;
                 /**
                  * @description `true` if self trading rejection behavior is applied across all Starbase Members of the main account. Enabled by Deribit on request (available when parameter `extended` = `true`)
@@ -14740,35 +15179,73 @@ export interface components {
                  * @example false
                  */
                 block_rfq_self_match_prevention?: boolean;
-                /** @description Fee structure for all currency pairs and instrument types related to the currency (available when parameter `extended` = `true` and user has any discounts). Keys are index names (e.g., "btc_usd"), values are objects with instrument types as keys (option, perpetual, future). */
+                /**
+                 * @description Fee rates of the account's fee tier (see `fee_group`) for every index related to the selected currency. Keys are index names (for example `btc_usd`); values are objects keyed by instrument kind (`future`, `perpetual`, `option`, `spot`). Kinds and indexes without a configured discount are omitted and use the standard rates.
+                 *
+                 *     **Requirements:** returned only when `extended` = `true` and the account is on a non-default fee tier. Absent for accounts on standard fees.
+                 *
+                 *     **Reading the values:**
+                 *     - `default.type` = `relative`: `maker` and `taker` are multipliers of the standard fee (for example `0.625` means 62.5% of the standard rate).
+                 *     - `default.type` = `fixed`: `maker` and `taker` are the fee rates themselves, as a fraction of the traded amount (negative values are rebates).
+                 *     - `block_trade` is always a multiplier of the standard block trade fee.
+                 *     - `settlement` is always a fixed fee rate applied at delivery/settlement.
+                 *
+                 *     **Related articles:** [Fees](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees)
+                 */
                 fees?: {
                     [key: string]: {
                         [key: string]: {
+                            /** @description Order book trading fees */
                             default: {
-                                /** @description Fee type - `relative` if fee is calculated as a fraction of base instrument fee, `fixed` if fee is calculated solely using user fee */
-                                type: string;
-                                /** @description Taker fee */
+                                /**
+                                 * @description `relative` - `maker`/`taker` are multipliers of the standard fee; `fixed` - `maker`/`taker` are absolute fee rates
+                                 * @enum {string}
+                                 */
+                                type: "relative" | "fixed";
+                                /** @description Taker fee (multiplier or rate, depending on `type`) */
                                 taker: number;
-                                /** @description Maker fee */
+                                /** @description Maker fee (multiplier or rate, depending on `type`); a negative fixed rate is a rebate */
                                 maker: number;
                             };
-                            /** @description Block trade fee (if applicable) */
+                            /** @description Block trade fee as a multiplier of the standard block trade fee (only when configured) */
                             block_trade?: number;
+                            /** @description Fixed delivery/settlement fee rate (only when configured) */
+                            settlement?: number;
                         };
                     };
                 };
                 /**
-                 * @description Affiliate promotion fee (if greater than 0.0)
-                 * @example 0
+                 * @description Active affiliate fee promotion, as a fraction by which trading fees are reduced (fee = standard fee × (1 - `affiliate_promotion_fee`)). Returned only while a promotion is active (available when parameter `extended` = `true`).
+                 * @example 0.1
                  */
                 affiliate_promotion_fee?: number;
-                /** @description Which trading products are enabled or can be overwritten for the account */
-                trading_products_details?: Record<string, never>;
+                /** @description Per trading product, whether it is enabled and can be overwritten for the account (available when parameter `extended` = `true`) */
+                trading_products_details?: {
+                    /** @description Trading product name */
+                    product: string;
+                    /** @description Whether the product is enabled for the account */
+                    enabled: boolean;
+                    /** @description Whether the setting can be overwritten at the account level (subaccounts only) */
+                    overwriteable: boolean;
+                    /** @description Whether enabling the product requires consent (subaccounts only) */
+                    requires_consent: boolean;
+                }[];
                 /**
-                 * @description Whether the account receives notifications
+                 * @description Email-forwarding flag reported for the account (available when `extended` = `true`). It does not reflect changes made with `private/toggle_notifications_from_subaccount`; see the known limitation there
                  * @example false
                  */
                 receive_notifications?: boolean;
+                /**
+                 * @description `true` when mandatory two-factor authentication is enforced for the account, so the required security key assignments must be set up (for example, to generate a deposit address); `false` when it is not enforced or the account is exempted. Taken from the main account (available when `extended` = `true`)
+                 * @example true
+                 */
+                mandatory_tfa?: boolean;
+                /**
+                 * @description How the account was created: `deribit` for accounts registered on Deribit, `coinbase` for accounts provisioned through Coinbase (available when parameter `extended` = `true`).
+                 * @example deribit
+                 * @enum {string}
+                 */
+                user_origin?: "deribit" | "coinbase";
                 /**
                  * @description Whether Direct Access trading is enabled for the account.
                  * @example false
@@ -14789,22 +15266,22 @@ export interface components {
                  * @description Account id (available when parameter `extended` = `true`)
                  * @example 12354
                  */
-                id: number;
+                id?: number;
                 /**
                  * @description System generated user nickname (available when parameter `extended` = `true`)
                  * @example myname
                  */
-                system_name: string;
+                system_name?: string;
                 /**
                  * @description Account name (given by user) (available when parameter `extended` = `true`)
                  * @example name
                  */
-                username: string;
+                username?: string;
                 /**
                  * @description Account type (available when parameter `extended` = `true`)
                  * @enum {string}
                  */
-                type: "main" | "subaccount";
+                type?: "main" | "subaccount";
                 /**
                  * @description Whether account is loginable using email and password (available when parameter `extended` = `true` and account is a subaccount)
                  * @example false
@@ -14814,12 +15291,12 @@ export interface components {
                  * @description User email (available when parameter `extended` = `true`)
                  * @example support@deribit.com
                  */
-                email: string;
+                email?: string;
                 /**
                  * @description Whether Security Key authentication is enabled (available when parameter `extended` = `true`)
                  * @example false
                  */
-                security_keys_enabled: boolean;
+                security_keys_enabled?: boolean;
                 /**
                  * @description Whether MMP is enabled (available when parameter `extended` = `true`)
                  * @example false
@@ -14831,18 +15308,21 @@ export interface components {
                  */
                 interuser_transfers_enabled?: boolean;
                 /**
-                 * @description Optional identifier of the referrer (of the affiliation program, and available when parameter `extended` = `true`), which link was used by this account at registration. It coincides with suffix of the affiliation link path after `/reg-`
+                 * @description Identifier of the affiliate whose referral link was used to register this account, or `null` when the account was not referred. It equals the suffix of the referral link after `?reg=` (available when parameter `extended` = `true`).
                  * @example 517.6035
                  */
-                referrer_id?: string;
+                referrer_id?: string | null;
                 /**
                  * @description Time at which the account was created (milliseconds since the Unix epoch; available when parameter `extended` = `true`)
                  * @example 1542100802842
                  */
                 creation_timestamp?: number;
-                /** @description Self trading rejection behavior - `reject_taker` or `cancel_maker` (available when parameter `extended` = `true`) */
-                self_trading_reject_mode?: string;
-                /** @description `true` if self trading rejection behavior is applied to trades between subaccounts (available when parameter `extended` = `true`) */
+                /**
+                 * @description Self-trade prevention behavior: `reject_taker` rejects the incoming (taker) order, `cancel_maker` cancels the resting (maker) order. Returned only when self-trade prevention is configured for the account (available when parameter `extended` = `true`).
+                 * @enum {string}
+                 */
+                self_trading_reject_mode?: "reject_taker" | "cancel_maker";
+                /** @description `true` if self-trade prevention also applies to trades between the main account and its subaccounts. Returned only when self-trade prevention is configured (available when parameter `extended` = `true`). */
                 self_trading_extended_to_subaccounts?: boolean;
                 /**
                  * @description `true` if self trading rejection behavior is applied across all Starbase Members of the main account. Enabled by Deribit on request (available when parameter `extended` = `true`)
@@ -14855,19 +15335,44 @@ export interface components {
                  */
                 block_rfq_self_match_prevention?: boolean;
                 /**
-                 * @description Affiliate promotion fee (if greater than 0.0)
-                 * @example 0
+                 * @description Active affiliate fee promotion, as a fraction by which trading fees are reduced (fee = standard fee × (1 - `affiliate_promotion_fee`)). Returned only while a promotion is active (available when parameter `extended` = `true`).
+                 * @example 0.1
                  */
                 affiliate_promotion_fee?: number;
-                /** @description Which trading products are enabled or can be overwritten for the account */
-                trading_products_details?: Record<string, never>;
+                /** @description Per trading product, whether it is enabled and can be overwritten for the account (available when parameter `extended` = `true`) */
+                trading_products_details?: {
+                    /** @description Trading product name */
+                    product: string;
+                    /** @description Whether the product is enabled for the account */
+                    enabled: boolean;
+                    /** @description Whether the setting can be overwritten at the account level (subaccounts only) */
+                    overwriteable: boolean;
+                    /** @description Whether enabling the product requires consent (subaccounts only) */
+                    requires_consent: boolean;
+                }[];
                 /**
-                 * @description Whether the account receives notifications
+                 * @description Email-forwarding flag reported for the account (available when `extended` = `true`). It does not reflect changes made with `private/toggle_notifications_from_subaccount`; see the known limitation there
                  * @example false
                  */
                 receive_notifications?: boolean;
-                /** @description Aggregated list of per-currency account summaries */
-                summaries?: {
+                /**
+                 * @description `true` when mandatory two-factor authentication is enforced for the account, so the required security key assignments must be set up (for example, to generate a deposit address); `false` when it is not enforced or the account is exempted. Taken from the main account (available when `extended` = `true`)
+                 * @example true
+                 */
+                mandatory_tfa?: boolean;
+                /**
+                 * @description How the account was created: `deribit` for accounts registered on Deribit, `coinbase` for accounts provisioned through Coinbase (available when parameter `extended` = `true`).
+                 * @example deribit
+                 * @enum {string}
+                 */
+                user_origin?: "deribit" | "coinbase";
+                /**
+                 * @description Whether Direct Access trading is enabled for the account.
+                 * @example false
+                 */
+                is_direct_access_allowed?: boolean;
+                /** @description List of per-currency account summaries (all currencies of the account, or those requested with `currencies`) */
+                summaries: {
                     /**
                      * @description Total profit and loss of all open positions since each position was opened (not limited to the current session). Differs from `session_rpl` + `session_upl`, which reset at daily settlement.
                      * @example 0.02032221
@@ -14886,6 +15391,11 @@ export interface components {
                      */
                     available_withdrawal_funds: number;
                     /**
+                     * @description Funds available for transfer to other subaccounts of the same main account. Returned only when it differs from `available_withdrawal_funds`, which happens when additional restrictions apply to external withdrawals only. Always ≥ `0`.
+                     * @example 2.5
+                     */
+                    available_subaccount_transfer_funds?: number;
+                    /**
                      * @description Collateral available against margin requirements. Under standard margin (SM): `equity - options_value` (cash balance plus futures session UPL and RPL). Under portfolio margin (PM): equal to `equity` on a segregated account, and `equity - outstanding_loan_amount` on a cross account. When cross collateral is enabled, this aggregated value is calculated by converting the sum of each cross collateral currency's value to the given currency, using each cross collateral currency's index.
                      * @example 2.25
                      */
@@ -14896,14 +15406,28 @@ export interface components {
                      */
                     balance: number;
                     /**
-                     * @description The account's balance reserved in active spot orders
+                     * @description Part of the balance reserved by open spot orders (the amount the orders would spend if filled). Excluded from `available_withdrawal_funds`.
                      * @example 0.3
                      */
                     spot_reserve?: number;
                     locked_balance?: components["schemas"]["locked_balance"];
                     additional_reserve?: components["schemas"]["additional_reserve"];
                     fee_balance?: components["schemas"]["fee_balance"];
-                    /** @description Fee group indicates the level of fee discounts applied to an account. Use `extended`: `true` to view this field. If the field is missing, the account is not assigned to any fee group. **📖 Related Support Article:** [Automatically applied volume based fee discounts](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees#heading-11) */
+                    /**
+                     * @description Name of the fee tier assigned to the account. This is how to check which fee tier applies to an account through the API.
+                     *
+                     *     - A preset tier (for example one of the automatically applied volume-based tiers) is returned by its name.
+                     *     - `Custom` means the account has individually configured fee rates that do not come from a preset tier.
+                     *
+                     *     **Requirements:** returned only when `extended` = `true`.
+                     *
+                     *     **When absent:** the account is on the default (standard) fee tier. The field is omitted together with `fees`; there is no explicit "Standard" value.
+                     *
+                     *     Subaccounts report the tier of their main account (or of the SMA manager for accounts linked to one). The rates of the tier are returned in `fees`.
+                     *
+                     *     **Related articles:** [Fees](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees#heading-11)
+                     * @example Custom
+                     */
                     fee_group?: string;
                     /**
                      * @description Currency of the summary
@@ -14914,7 +15438,7 @@ export interface components {
                     projected_delta_total: components["schemas"]["projected_delta_total"];
                     delta_total_map?: components["schemas"]["delta_total_map"];
                     /**
-                     * @description The deposit address for the account (if available)
+                     * @description The account's deposit address for the selected currency. Omitted when no deposit address has been generated for the account yet.
                      * @example 14diAAyXL5UzhPTCKC998ch2GV7DMb7yDi
                      */
                     deposit_address?: string;
@@ -14988,15 +15512,15 @@ export interface components {
                      * @example 0
                      */
                     options_vega: number;
-                    /** @description Map of options' gammas per index */
+                    /** @description Sum of option position gammas per index. Keys are index names (for example `btc_usd`); only indexes with open options positions are included. */
                     options_gamma_map: {
                         [key: string]: number;
                     };
-                    /** @description Map of options' thetas per index */
+                    /** @description Sum of option position thetas per index. Keys are index names (for example `btc_usd`); only indexes with open options positions are included. */
                     options_theta_map: {
                         [key: string]: number;
                     };
-                    /** @description Map of options' vegas per index */
+                    /** @description Sum of option position vegas per index. Keys are index names (for example `btc_usd`); only indexes with open options positions are included. */
                     options_vega_map: {
                         [key: string]: number;
                     };
@@ -15005,20 +15529,21 @@ export interface components {
                     close_out_margin?: components["schemas"]["close_out_margin"];
                     projected_close_out_margin?: components["schemas"]["projected_close_out_margin"];
                     /**
-                     * @description `true` when portfolio margining is enabled for user
+                     * @description `true` when the account uses a portfolio margin model (`segregated_pm` or `cross_pm`), `false` for standard margin.
                      * @example true
                      */
                     portfolio_margining_enabled?: boolean;
                     /**
-                     * @description When `true` cross collateral is enabled for user
+                     * @description `true` when the account uses a cross collateral margin model (`cross_sm` or `cross_pm`), where all cross collateral currencies are margined together. The `total_*_usd` fields are returned only in this case.
                      * @example true
                      */
                     cross_collateral_enabled?: boolean;
                     /**
-                     * @description Name of user's currently enabled margin model
+                     * @description Margin model currently enabled for the account: `segregated_sm` (segregated standard margin), `segregated_pm` (segregated portfolio margin), `cross_sm` (cross collateral standard margin) or `cross_pm` (cross collateral portfolio margin).
                      * @example segregated_sm
+                     * @enum {string}
                      */
-                    margin_model?: string;
+                    margin_model?: "segregated_sm" | "segregated_pm" | "cross_sm" | "cross_pm";
                     /**
                      * @description Optional (only for users using cross margin). The account's total equity in all cross collateral currencies, expressed in USD
                      * @example 2.6437733
@@ -15045,37 +15570,43 @@ export interface components {
                      */
                     total_delta_total_usd?: number;
                     limits?: components["schemas"]["api_limits"];
-                    /** @description Optional field returned with value `true` when user has non block chain equity */
+                    /** @description Returned with value `true` only when part of the account's equity is not held on chain at Deribit (for example off-exchange or credit-based equity, or a pending loan in the selected currency). Omitted otherwise. */
                     has_non_block_chain_equity?: boolean;
-                    /** @description Fee structure for all currency pairs and instrument types related to the currency (available when parameter `extended` = `true` and user has any discounts). Keys are index names (e.g., "btc_usd"), values are objects with instrument types as keys (option, perpetual, future). */
+                    /**
+                     * @description Fee rates of the account's fee tier (see `fee_group`) for every index related to the selected currency. Keys are index names (for example `btc_usd`); values are objects keyed by instrument kind (`future`, `perpetual`, `option`, `spot`). Kinds and indexes without a configured discount are omitted and use the standard rates.
+                     *
+                     *     **Requirements:** returned only when `extended` = `true` and the account is on a non-default fee tier. Absent for accounts on standard fees.
+                     *
+                     *     **Reading the values:**
+                     *     - `default.type` = `relative`: `maker` and `taker` are multipliers of the standard fee (for example `0.625` means 62.5% of the standard rate).
+                     *     - `default.type` = `fixed`: `maker` and `taker` are the fee rates themselves, as a fraction of the traded amount (negative values are rebates).
+                     *     - `block_trade` is always a multiplier of the standard block trade fee.
+                     *     - `settlement` is always a fixed fee rate applied at delivery/settlement.
+                     *
+                     *     **Related articles:** [Fees](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees)
+                     */
                     fees?: {
                         [key: string]: {
                             [key: string]: {
+                                /** @description Order book trading fees */
                                 default: {
-                                    /** @description Fee calculation type (e.g., fixed, relative) */
-                                    type: string;
-                                    /** @description Taker fee */
+                                    /**
+                                     * @description `relative` - `maker`/`taker` are multipliers of the standard fee; `fixed` - `maker`/`taker` are absolute fee rates
+                                     * @enum {string}
+                                     */
+                                    type: "relative" | "fixed";
+                                    /** @description Taker fee (multiplier or rate, depending on `type`) */
                                     taker: number;
-                                    /** @description Maker fee */
+                                    /** @description Maker fee (multiplier or rate, depending on `type`); a negative fixed rate is a rebate */
                                     maker: number;
                                 };
-                                /** @description Block trade fee (if applicable) */
+                                /** @description Block trade fee as a multiplier of the standard block trade fee (only when configured) */
                                 block_trade?: number;
+                                /** @description Fixed delivery/settlement fee rate (only when configured) */
+                                settlement?: number;
                             };
                         };
                     };
-                    /**
-                     * @description Affiliate promotion fee (if greater than 0.0)
-                     * @example 0
-                     */
-                    affiliate_promotion_fee?: number;
-                    /** @description Which trading products are enabled or can be overwritten for the account */
-                    trading_products_details?: Record<string, never>;
-                    /**
-                     * @description Whether the account receives notifications
-                     * @example false
-                     */
-                    receive_notifications?: boolean;
                 }[];
             };
         };
@@ -15127,6 +15658,11 @@ export interface components {
             id?: number;
             result: {
                 order: components["schemas"]["order"];
+                /**
+                 * @description For spot orders routed to Coinbase Exchange, fills are reported asynchronously.
+                 *     `trades` can be empty (`[]`) in the edit response even if the order has filled.
+                 *     Subscribe to `user.trades.{instrument_name}.{interval}` to receive fills.
+                 */
                 trades: components["schemas"]["user_trade"][];
             };
         };
@@ -15160,7 +15696,7 @@ export interface components {
             id?: number;
             result: {
                 continuation: components["schemas"]["continuation"];
-                settlements: components["schemas"]["settlement"][];
+                settlements: components["schemas"]["user_settlement"][];
             };
         };
         PrivateGetMarginsResponse: {
@@ -15812,6 +16348,28 @@ export interface components {
                 }[];
             };
         };
+        PrivateGetBlockRfqAccountQuoteLimitsResponse: {
+            /**
+             * @description The JSON-RPC version (2.0)
+             * @enum {string}
+             */
+            jsonrpc: "2.0";
+            /** @description The id that was sent in the request */
+            id?: number;
+            /** @description List of configured Block RFQ account quote limit entries. Empty when no matching limits exist. */
+            result: components["schemas"]["block_rfq_account_quote_limit"][];
+        };
+        PrivateSetBlockRfqAccountQuoteLimitsResponse: {
+            /**
+             * @description The JSON-RPC version (2.0)
+             * @enum {string}
+             */
+            jsonrpc: "2.0";
+            /** @description The id that was sent in the request */
+            id?: number;
+            /** @description Single-element list containing the saved quote limit entry, or an empty array when the entry was removed (`allowed: true` with `max_amount` and `max_spread` omitted). */
+            result: components["schemas"]["block_rfq_account_quote_limit"][];
+        };
         PublicListApiKeysResponse: {
             /**
              * @description The JSON-RPC version (2.0)
@@ -15820,7 +16378,7 @@ export interface components {
             jsonrpc: "2.0";
             /** @description The id that was sent in the request */
             id?: number;
-            result: components["schemas"]["api_key"][];
+            result: components["schemas"]["listed_api_key"][];
         };
         PrivateGetUserLocksResponse: {
             /**
@@ -16214,7 +16772,7 @@ export interface components {
             timestamp: components["schemas"]["timestamp"];
             state: components["schemas"]["book_state"];
             stats: components["schemas"]["stats"];
-            open_interest: components["schemas"]["open_interest"];
+            open_interest?: components["schemas"]["open_interest"];
             best_bid_price: components["schemas"]["best_bid_price"];
             best_bid_amount: components["schemas"]["best_bid_amount"];
             best_ask_price: components["schemas"]["best_ask_price"];
@@ -16236,7 +16794,7 @@ export interface components {
             interest_value?: components["schemas"]["interest_value"];
             delivery_price?: components["schemas"]["delivery_price"];
             settlement_price?: components["schemas"]["settlement_price"];
-            estimated_delivery_price: components["schemas"]["estimated_delivery_price"];
+            estimated_delivery_price?: components["schemas"]["estimated_delivery_price"];
             /** @description Whether the mark price has breached the anchor price band. Only present for RWA perpetual instruments when an anchor price is active. */
             is_anchor_breached?: boolean;
             /** @description The lower bound of the anchor price band, computed as `anchor_price * (1 - bandwidth)`. Only present for RWA perpetual instruments when an anchor price and bandwidth are defined. */
@@ -16246,10 +16804,12 @@ export interface components {
         };
         TickerNotificationWithBidsAndAsks: {
             instrument_name: components["schemas"]["instrument_name"];
+            /** @description Order-book change identifier. */
+            change_id: number;
             timestamp: components["schemas"]["timestamp"];
             state: components["schemas"]["book_state"];
             stats: components["schemas"]["stats"];
-            open_interest: components["schemas"]["open_interest"];
+            open_interest?: components["schemas"]["open_interest"];
             best_bid_price: components["schemas"]["best_bid_price"];
             best_bid_amount: components["schemas"]["best_bid_amount"];
             best_ask_price: components["schemas"]["best_ask_price"];
@@ -16270,6 +16830,7 @@ export interface components {
             current_funding?: components["schemas"]["current_funding"];
             delivery_price?: components["schemas"]["delivery_price"];
             settlement_price?: components["schemas"]["settlement_price"];
+            estimated_delivery_price?: components["schemas"]["estimated_delivery_price"];
             bids: components["schemas"]["bids"];
             asks: components["schemas"]["asks"];
         };
@@ -16527,10 +17088,15 @@ export interface components {
          */
         block_trade_signature: string;
         /**
-         * @description The type of settlement event. `settlement`: daily settlement of futures and perpetual positions at 08:00 UTC, converting unrealized profit and loss into realized profit and loss (option positions do not settle). `delivery`: one-time expiration of a futures or options contract at 08:00 UTC, closing any remaining open position at the delivery price (does not apply to perpetual or spot instruments). `bankruptcy`.
+         * @description The type of settlement event. `settlement`: daily settlement of futures and perpetual positions at 08:00 UTC, converting unrealized profit and loss into realized profit and loss (option positions do not settle). `delivery`: one-time expiration of a futures or options contract at 08:00 UTC, closing any remaining open position at the delivery price (does not apply to perpetual or spot instruments). `bankruptcy`: historical only; no longer produced.
          * @enum {string}
          */
         settlement_type: "settlement" | "delivery" | "bankruptcy";
+        /**
+         * @description The type of settlement event. `settlement`: daily settlement of futures and perpetual positions at 08:00 UTC, converting unrealized profit and loss into realized profit and loss (option positions do not settle). `delivery`: one-time expiration of a futures or options contract at 08:00 UTC, closing any remaining open position at the delivery price (does not apply to perpetual or spot instruments). `exercise`: expiration of an option on a futures contract, delivered into a position in the underlying future; it cannot be used as the `type` filter. `bankruptcy`: historical only; no longer produced.
+         * @enum {string}
+         */
+        settlement_event_type: "settlement" | "delivery" | "exercise" | "bankruptcy";
         /** @description Unique (per currency) trade identifier */
         trade_id: string;
         /**
@@ -16694,7 +17260,7 @@ export interface components {
          * @enum {string}
          */
         trigger: "index_price" | "mark_price" | "last_price";
-        /** @description Trigger price (Only for future trigger orders) */
+        /** @description Trigger price (Only for trigger orders) */
         trigger_price: number;
         /** @description The maximum deviation from the price peak beyond which the order will be triggered (Only for trailing trigger orders) */
         trigger_offset: number;
@@ -17038,7 +17604,7 @@ export interface components {
          * @description Custody name
          * @enum {string}
          */
-        custody_name: "copper" | "cobo";
+        custody_name: "copper";
         /**
          * @description The sum of position deltas.
          *
@@ -17293,9 +17859,27 @@ export interface components {
             /** @description Reason of quote cancellation */
             quote_state_reason?: string;
         };
-        quote_bids: {
+        /**
+         * @description Best bids of the Block RFQ as aggregated price levels, sorted highest price first. Visible only to the taker.
+         *
+         *     - Each `all_or_none` quote is its own level for the full Block RFQ amount.
+         *     - `any_part_of` quotes are combined in price-time priority into one multi-maker level. The level appears only when their total amount reaches the Block RFQ amount; until then it is omitted. At most one `any_part_of` level is returned. Its `price` is the price of the last quote needed to fill the amount.
+         *     - The array is empty when there are no levels and during the quote grace period after the Block RFQ is created.
+         *     - After the Block RFQ is closed, only the top level at closing time is kept. It stays empty if the Block RFQ closed during the grace period.
+         */
+        quote_bids: components["schemas"]["block_rfq_quote_level"][];
+        /**
+         * @description Best asks of the Block RFQ as aggregated price levels, sorted lowest price first. Visible only to the taker.
+         *
+         *     - Each `all_or_none` quote is its own level for the full Block RFQ amount.
+         *     - `any_part_of` quotes are combined in price-time priority into one multi-maker level. The level appears only when their total amount reaches the Block RFQ amount; until then it is omitted. At most one `any_part_of` level is returned. Its `price` is the price of the last quote needed to fill the amount.
+         *     - The array is empty when there are no levels and during the quote grace period after the Block RFQ is created.
+         *     - After the Block RFQ is closed, only the top level at closing time is kept. It stays empty if the Block RFQ closed during the grace period.
+         */
+        quote_asks: components["schemas"]["block_rfq_quote_level"][];
+        block_rfq_quote_level: {
             makers?: string[];
-            /** @description Price of a quote */
+            /** @description Price of the level */
             price?: number;
             /**
              * @description Timestamp of the last update of the quote (milliseconds since the UNIX epoch)
@@ -17310,39 +17894,37 @@ export interface components {
              * @enum {string}
              */
             execution_instruction?: "any_part_of" | "all_or_none";
-            /** @description This value multiplied by the ratio of a leg gives trade size on that leg. */
+            /** @description Amount available at this level, capped at the Block RFQ amount. This value multiplied by the ratio of a leg gives trade size on that leg. */
             amount?: number;
             /**
-             * @description The timestamp when the quote expires (milliseconds since the Unix epoch), equal to the earliest expiry of placed quotes
+             * @description The timestamp when the level expires (milliseconds since the Unix epoch), equal to the earliest expiry of the quotes that form it. Omitted when none of them has an explicit expiry.
              * @example 1745312540321
              */
             expires_at?: number;
-        }[];
-        quote_asks: {
-            makers?: string[];
-            /** @description Price of a quote */
-            price?: number;
+        };
+        block_rfq_account_quote_limit: {
             /**
-             * @description Timestamp of the last update of the quote (milliseconds since the UNIX epoch)
-             * @example 1536569522277
+             * @description Lowercase underscore-separated currency pair (for example, `"btc_usd"`).
+             * @example btc_usd
              */
-            last_update_timestamp?: number;
+            currency_pair: string;
+            instrument_kind: components["schemas"]["kind"];
             /**
-             * @description Execution instruction of the quote. Default - `any_part_of`
-             *
-             *     - `"all_or_none (AON)"` - The quote can only be filled entirely or not at all, ensuring that its amount matches the amount specified in the Block RFQ. Additionally, 'all_or_none' quotes have priority over 'any_part_of' quotes at the same price level.
-             *     - `"any_part_of (APO)"` - The quote can be filled either partially or fully, with the filled amount potentially being less than the Block RFQ amount.
-             * @enum {string}
+             * @description Maximum aggregated open quote amount in the same direction for this `(currency_pair, instrument_kind)`, in leg trade-size units (USD for perpetual and inverse futures; base currency for options and linear futures). `null` when unset.
+             * @example 100000
              */
-            execution_instruction?: "any_part_of" | "all_or_none";
-            /** @description This value multiplied by the ratio of a leg gives trade size on that leg. */
-            amount?: number;
+            max_amount: number | null;
             /**
-             * @description The timestamp when the quote expires (milliseconds since the Unix epoch), equal to the earliest expiry of placed quotes
-             * @example 1745312540321
+             * @description Maximum allowed deviation from the instrument's mark (reference) price in basis points (`1` bps = `0.01%`), rounded to the instrument's order-book tick size. `null` when unset.
+             * @example 50
              */
-            expires_at?: number;
-        }[];
+            max_spread: number | null;
+            /**
+             * @description Whether Block RFQ quoting is allowed for this `(currency_pair, instrument_kind)`.
+             * @example true
+             */
+            allowed: boolean;
+        };
         /**
          * @description Indicates if the address belongs to an unhosted wallet
          * @example false

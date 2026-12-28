@@ -698,7 +698,7 @@ export const channels = {
     "description": "Instrument name"
    },
    "interval": {
-    "description": "Notification interval. The raw interval selects unaggregated updates and is available only to authorized users.",
+    "description": "Notification interval. The `raw` interval is available only to authorized users and sends ticker updates at most once every 100 ms per instrument; a change of the best bid or best ask, or of the instrument state, is sent immediately.",
     "enum": [
      "agg2",
      "100ms",
@@ -786,7 +786,7 @@ export const channels = {
    "User",
    "Private"
   ],
-  "summary": "User change stream (orders, trades, and related updates) for a specific instrument.",
+  "summary": "User change stream (orders, trades, and positions) for a specific instrument.",
   "params": {
    "instrument_name": {
     "description": "Instrument name"
@@ -808,7 +808,7 @@ export const channels = {
    "User",
    "Private"
   ],
-  "summary": "User change stream (orders, trades, and related updates) across all instruments for a given kind and currency.",
+  "summary": "User change stream (orders, trades, and positions) across all instruments for a given kind and currency.",
   "params": {
    "kind": {
     "description": "Instrument kind, `\"combo\"` for any combo or `\"any\"` for all",
