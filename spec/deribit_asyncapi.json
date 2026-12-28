@@ -871,14 +871,14 @@
     "ticker.(instrument_name).(interval)": {
       "address": "ticker.(instrument_name).(interval)",
       "title": "ticker.(instrument_name).(interval) ",
-      "summary": "Real-time ticker data providing comprehensive market information for the specified instrument.\n\nThis subscription delivers key market metrics including:\n\n- **Price data:** Best bid/ask prices and amounts, last trade price, mark price, index price, settlement price, and estimated delivery price\n- **Market statistics:** 24-hour volume (in base currency and USD for futures), high/low prices, price change percentage, and open interest\n- **Order book state:** Current state of the instrument (open, settlement, delivered, inactive, locked, halted, or archivized)\n- **Price limits:** Minimum and maximum price constraints for order placement\n- **Options-specific data:** Implied volatility (bid/ask/mark IV), Greeks (delta, gamma, theta, vega, rho), underlying price, and interest rate\n- **Perpetual-specific data:** Current funding rate and 8-hour funding rate\n- **Futures-specific data:** Interest value and delivery price\n\nThe `interval` parameter controls the frequency of updates: `raw` (finest granularity - events aggregated over a 1 millisecond interval, authorized users only), `100ms` (aggregated every 100 milliseconds), or `agg2` (aggregated every 2 seconds).\n\nThis is the recommended method for real-time market data updates, as it provides efficient push-based notifications instead of requiring polling.\n\n**Note:** `stats.volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late. Trades with delayed publication do not affect `last_price` or the 24-hour `high`, `low` and `price_change`. `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). For spot instruments routed to Coinbase Exchange, `volume_notional`, `volume_usd` and their `_realtime`/`_delayed` breakdowns are omitted from `stats`.\n\n**📖 Related Articles:** \n- [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)\n- [Options Data Collection Best Practices](https://docs.deribit.com/articles/options-data-collection-best-practices)\n",
-      "description": "Real-time ticker data providing comprehensive market information for the specified instrument.\n\nThis subscription delivers key market metrics including:\n\n- **Price data:** Best bid/ask prices and amounts, last trade price, mark price, index price, settlement price, and estimated delivery price\n- **Market statistics:** 24-hour volume (in base currency and USD for futures), high/low prices, price change percentage, and open interest\n- **Order book state:** Current state of the instrument (open, settlement, delivered, inactive, locked, halted, or archivized)\n- **Price limits:** Minimum and maximum price constraints for order placement\n- **Options-specific data:** Implied volatility (bid/ask/mark IV), Greeks (delta, gamma, theta, vega, rho), underlying price, and interest rate\n- **Perpetual-specific data:** Current funding rate and 8-hour funding rate\n- **Futures-specific data:** Interest value and delivery price\n\nThe `interval` parameter controls the frequency of updates: `raw` (finest granularity - events aggregated over a 1 millisecond interval, authorized users only), `100ms` (aggregated every 100 milliseconds), or `agg2` (aggregated every 2 seconds).\n\nThis is the recommended method for real-time market data updates, as it provides efficient push-based notifications instead of requiring polling.\n\n**Note:** `stats.volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late. Trades with delayed publication do not affect `last_price` or the 24-hour `high`, `low` and `price_change`. `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). For spot instruments routed to Coinbase Exchange, `volume_notional`, `volume_usd` and their `_realtime`/`_delayed` breakdowns are omitted from `stats`.\n\n**📖 Related Articles:** \n- [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)\n- [Options Data Collection Best Practices](https://docs.deribit.com/articles/options-data-collection-best-practices)\n",
+      "summary": "Real-time ticker data providing comprehensive market information for the specified instrument.\n\nThis subscription delivers key market metrics including:\n\n- **Price data:** Best bid/ask prices and amounts, last trade price, mark price, index price, settlement price, and estimated delivery price\n- **Market statistics:** 24-hour volume (in base currency and USD for futures), high/low prices, price change percentage, and open interest\n- **Order book state:** Current state of the instrument (open, settlement, delivered, inactive, locked, halted, or archivized)\n- **Price limits:** Minimum and maximum price constraints for order placement\n- **Options-specific data:** Implied volatility (bid/ask/mark IV), Greeks (delta, gamma, theta, vega, rho), underlying price, and interest rate\n- **Perpetual-specific data:** Current funding rate and 8-hour funding rate\n- **Futures-specific data:** Interest value and delivery price\n\nThe `interval` parameter controls the frequency of updates: `raw` (finest granularity - events aggregated over a 1 millisecond interval, authorized users only), `100ms` (aggregated every 100 milliseconds), or `agg2` (aggregated every 2 seconds).\n\n**Note:** The 1 millisecond value for `raw` describes how events are aggregated, not how often messages are sent. Ticker updates for an instrument are sent at most once every 100 ms, including on the `raw` interval. A change of the best bid or best ask, or of the instrument state, is still sent immediately. Other ticker changes within the 100 ms window are not sent separately. They are included in the next ticker update for the instrument.\n\nThis is the recommended method for real-time market data updates, as it provides efficient push-based notifications instead of requiring polling.\n\n**Note:** `stats.volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late. Trades with delayed publication do not affect `last_price` or the 24-hour `high`, `low` and `price_change`. `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). For spot instruments routed to Coinbase Exchange, `volume_notional`, `volume_usd` and their `_realtime`/`_delayed` breakdowns are omitted from `stats`.\n\n**📖 Related Articles:** \n- [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)\n- [Options Data Collection Best Practices](https://docs.deribit.com/articles/options-data-collection-best-practices)\n",
+      "description": "Real-time ticker data providing comprehensive market information for the specified instrument.\n\nThis subscription delivers key market metrics including:\n\n- **Price data:** Best bid/ask prices and amounts, last trade price, mark price, index price, settlement price, and estimated delivery price\n- **Market statistics:** 24-hour volume (in base currency and USD for futures), high/low prices, price change percentage, and open interest\n- **Order book state:** Current state of the instrument (open, settlement, delivered, inactive, locked, halted, or archivized)\n- **Price limits:** Minimum and maximum price constraints for order placement\n- **Options-specific data:** Implied volatility (bid/ask/mark IV), Greeks (delta, gamma, theta, vega, rho), underlying price, and interest rate\n- **Perpetual-specific data:** Current funding rate and 8-hour funding rate\n- **Futures-specific data:** Interest value and delivery price\n\nThe `interval` parameter controls the frequency of updates: `raw` (finest granularity - events aggregated over a 1 millisecond interval, authorized users only), `100ms` (aggregated every 100 milliseconds), or `agg2` (aggregated every 2 seconds).\n\n**Note:** The 1 millisecond value for `raw` describes how events are aggregated, not how often messages are sent. Ticker updates for an instrument are sent at most once every 100 ms, including on the `raw` interval. A change of the best bid or best ask, or of the instrument state, is still sent immediately. Other ticker changes within the 100 ms window are not sent separately. They are included in the next ticker update for the instrument.\n\nThis is the recommended method for real-time market data updates, as it provides efficient push-based notifications instead of requiring polling.\n\n**Note:** `stats.volume` equals `volume_realtime` plus `volume_delayed`; `volume_delayed` covers Block RFQ trades with delayed publication and is reported 8 hours late. Trades with delayed publication do not affect `last_price` or the 24-hour `high`, `low` and `price_change`. `open_interest` is always reported with an 8-hour delay, regardless of trade type (on-screen, Block Trade or Block RFQ). For spot instruments routed to Coinbase Exchange, `volume_notional`, `volume_usd` and their `_realtime`/`_delayed` breakdowns are omitted from `stats`.\n\n**📖 Related Articles:** \n- [Spot Trading: Deribit and Coinbase-Routed Instruments](https://docs.deribit.com/articles/spot-trading-venues)\n- [Options Data Collection Best Practices](https://docs.deribit.com/articles/options-data-collection-best-practices)\n",
       "parameters": {
         "instrument_name": {
           "description": "Instrument name"
         },
         "interval": {
-          "description": "Notification interval. The raw interval selects unaggregated updates and is available only to authorized users.",
+          "description": "Notification interval. The `raw` interval is available only to authorized users and sends ticker updates at most once every 100 ms per instrument; a change of the best bid or best ask, or of the instrument state, is sent immediately.",
           "enum": [
             "agg2",
             "100ms",
@@ -1207,7 +1207,6 @@
                   "timestamp",
                   "state",
                   "stats",
-                  "open_interest",
                   "index_price",
                   "best_bid_price",
                   "best_bid_amount",
@@ -1216,8 +1215,7 @@
                   "min_price",
                   "max_price",
                   "mark_price",
-                  "last_price",
-                  "estimated_delivery_price"
+                  "last_price"
                 ],
                 "type": "object"
               }
@@ -7218,15 +7216,18 @@
                         "description": "Specifies minimal price change and, as follows, the number of decimal places for instrument prices."
                       },
                       "tick_size_steps": {
-                        "type": "object",
-                        "properties": {
-                          "above_price": {
-                            "description": "The price from which the increased tick size applies",
-                            "type": "number"
-                          },
-                          "tick_size": {
-                            "description": "Tick size to be used above the price. It must be multiple of the minimum tick size.",
-                            "type": "number"
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "above_price": {
+                              "description": "The price from which the increased tick size applies",
+                              "type": "number"
+                            },
+                            "tick_size": {
+                              "description": "Tick size to be used above the price. It must be multiple of the minimum tick size.",
+                              "type": "number"
+                            }
                           }
                         }
                       },
@@ -7482,7 +7483,8 @@
                   "block_trade_min_trade_amount": 25,
                   "block_trade_commission": 0.00015,
                   "base_currency": "BTC",
-                  "state": "open"
+                  "state": "open",
+                  "underlying_type": "crypto"
                 }
               }
             }
@@ -7921,7 +7923,7 @@
                   },
                   "trigger_price": {
                     "type": "number",
-                    "description": "Trigger price (Only for future trigger orders)"
+                    "description": "Trigger price (Only for trigger orders)"
                   },
                   "trigger_offset": {
                     "type": "number",
@@ -8393,7 +8395,7 @@
                     },
                     "trigger_price": {
                       "type": "number",
-                      "description": "Trigger price (Only for future trigger orders)"
+                      "description": "Trigger price (Only for trigger orders)"
                     },
                     "trigger_offset": {
                       "type": "number",
@@ -8879,7 +8881,7 @@
                   },
                   "trigger_price": {
                     "type": "number",
-                    "description": "Trigger price (Only for future trigger orders)"
+                    "description": "Trigger price (Only for trigger orders)"
                   },
                   "trigger_offset": {
                     "type": "number",
@@ -9371,7 +9373,7 @@
                     },
                     "trigger_price": {
                       "type": "number",
-                      "description": "Trigger price (Only for future trigger orders)"
+                      "description": "Trigger price (Only for trigger orders)"
                     },
                     "trigger_offset": {
                       "type": "number",
@@ -9568,8 +9570,8 @@
     "user.changes.(instrument_name).(interval)": {
       "address": "user.changes.(instrument_name).(interval)",
       "title": "user.changes.(instrument_name).(interval) ",
-      "summary": "User change stream (orders, trades, and related updates) for a specific instrument.\n\nThis channel provides a consolidated private update stream for your account for the given instrument. Use it when you want a single feed instead of subscribing to orders and trades separately.\n",
-      "description": "User change stream (orders, trades, and related updates) for a specific instrument.\n\nThis channel provides a consolidated private update stream for your account for the given instrument. Use it when you want a single feed instead of subscribing to orders and trades separately.\n",
+      "summary": "User change stream (orders, trades, and positions) for a specific instrument.\n\nThis channel provides a consolidated private update stream for your account for the given instrument. Each notification can include `trades`, `orders`, and `positions` arrays. The `positions` array carries the updated position for each affected instrument. Use it when you want a single feed instead of subscribing to orders and trades separately, or to receive position updates without polling `private/get_positions`.\n",
+      "description": "User change stream (orders, trades, and positions) for a specific instrument.\n\nThis channel provides a consolidated private update stream for your account for the given instrument. Each notification can include `trades`, `orders`, and `positions` arrays. The `positions` array carries the updated position for each affected instrument. Use it when you want a single feed instead of subscribing to orders and trades separately, or to receive position updates without polling `private/get_positions`.\n",
       "parameters": {
         "instrument_name": {
           "description": "Instrument name"
@@ -10160,7 +10162,7 @@
                         },
                         "trigger_price": {
                           "type": "number",
-                          "description": "Trigger price (Only for future trigger orders)"
+                          "description": "Trigger price (Only for trigger orders)"
                         },
                         "trigger_offset": {
                           "type": "number",
@@ -10543,8 +10545,8 @@
     "user.changes.(kind).(currency).(interval)": {
       "address": "user.changes.(kind).(currency).(interval)",
       "title": "user.changes.(kind).(currency).(interval) ",
-      "summary": "User change stream (orders, trades, and related updates) across all instruments for a given kind and currency.\n\nThis channel provides a consolidated private update stream for your account across all matching instruments. Use it when you want a single feed instead of subscribing to orders and trades separately.\n",
-      "description": "User change stream (orders, trades, and related updates) across all instruments for a given kind and currency.\n\nThis channel provides a consolidated private update stream for your account across all matching instruments. Use it when you want a single feed instead of subscribing to orders and trades separately.\n",
+      "summary": "User change stream (orders, trades, and positions) across all instruments for a given kind and currency.\n\nThis channel provides a consolidated private update stream for your account across all matching instruments. Each notification can include `trades`, `orders`, and `positions` arrays. The `positions` array carries the updated position for each affected instrument. Use it when you want a single feed instead of subscribing to orders and trades separately, or to receive position updates without polling `private/get_positions`.\n",
+      "description": "User change stream (orders, trades, and positions) across all instruments for a given kind and currency.\n\nThis channel provides a consolidated private update stream for your account across all matching instruments. Each notification can include `trades`, `orders`, and `positions` arrays. The `positions` array carries the updated position for each affected instrument. Use it when you want a single feed instead of subscribing to orders and trades separately, or to receive position updates without polling `private/get_positions`.\n",
       "parameters": {
         "kind": {
           "description": "Instrument kind, `\"combo\"` for any combo or `\"any\"` for all",
@@ -11155,7 +11157,7 @@
                         },
                         "trigger_price": {
                           "type": "number",
-                          "description": "Trigger price (Only for future trigger orders)"
+                          "description": "Trigger price (Only for trigger orders)"
                         },
                         "trigger_offset": {
                           "type": "number",
@@ -12902,6 +12904,7 @@
                   },
                   "asks": {
                     "type": "array",
+                    "description": "Best asks of the Block RFQ as aggregated price levels, sorted lowest price first. Visible only to the taker.\n\n- Each `all_or_none` quote is its own level for the full Block RFQ amount.\n- `any_part_of` quotes are combined in price-time priority into one multi-maker level. The level appears only when their total amount reaches the Block RFQ amount; until then it is omitted. At most one `any_part_of` level is returned. Its `price` is the price of the last quote needed to fill the amount.\n- The array is empty when there are no levels and during the quote grace period after the Block RFQ is created.\n- After the Block RFQ is closed, only the top level at closing time is kept. It stays empty if the Block RFQ closed during the grace period.\n",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -12909,11 +12912,11 @@
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "description": "Maker of the quote"
+                            "description": "Aliases of the makers whose quotes form this level. Shown as anonymous unless the Block RFQ is disclosed."
                           }
                         },
                         "price": {
-                          "description": "Price of a quote",
+                          "description": "Price of the level",
                           "type": "number"
                         },
                         "last_update_timestamp": {
@@ -12930,19 +12933,20 @@
                           ]
                         },
                         "amount": {
-                          "description": "This value multiplied by the ratio of a leg gives trade size on that leg.",
+                          "description": "Amount available at this level, capped at the Block RFQ amount. This value multiplied by the ratio of a leg gives trade size on that leg.",
                           "type": "number"
                         },
                         "expires_at": {
                           "type": "integer",
                           "example": 1745312540321,
-                          "description": "The timestamp when the quote expires (milliseconds since the Unix epoch), equal to the earliest expiry of placed quotes"
+                          "description": "The timestamp when the level expires (milliseconds since the Unix epoch), equal to the earliest expiry of the quotes that form it. Omitted when none of them has an explicit expiry."
                         }
                       }
                     }
                   },
                   "bids": {
                     "type": "array",
+                    "description": "Best bids of the Block RFQ as aggregated price levels, sorted highest price first. Visible only to the taker.\n\n- Each `all_or_none` quote is its own level for the full Block RFQ amount.\n- `any_part_of` quotes are combined in price-time priority into one multi-maker level. The level appears only when their total amount reaches the Block RFQ amount; until then it is omitted. At most one `any_part_of` level is returned. Its `price` is the price of the last quote needed to fill the amount.\n- The array is empty when there are no levels and during the quote grace period after the Block RFQ is created.\n- After the Block RFQ is closed, only the top level at closing time is kept. It stays empty if the Block RFQ closed during the grace period.\n",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -12950,11 +12954,11 @@
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "description": "Maker of the quote"
+                            "description": "Aliases of the makers whose quotes form this level. Shown as anonymous unless the Block RFQ is disclosed."
                           }
                         },
                         "price": {
-                          "description": "Price of a quote",
+                          "description": "Price of the level",
                           "type": "number"
                         },
                         "last_update_timestamp": {
@@ -12971,13 +12975,13 @@
                           ]
                         },
                         "amount": {
-                          "description": "This value multiplied by the ratio of a leg gives trade size on that leg.",
+                          "description": "Amount available at this level, capped at the Block RFQ amount. This value multiplied by the ratio of a leg gives trade size on that leg.",
                           "type": "number"
                         },
                         "expires_at": {
                           "type": "integer",
                           "example": 1745312540321,
-                          "description": "The timestamp when the quote expires (milliseconds since the Unix epoch), equal to the earliest expiry of placed quotes"
+                          "description": "The timestamp when the level expires (milliseconds since the Unix epoch), equal to the earliest expiry of the quotes that form it. Omitted when none of them has an explicit expiry."
                         }
                       }
                     }
